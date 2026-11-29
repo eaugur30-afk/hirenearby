@@ -124,6 +124,25 @@
     button.cal-full:not(.cal-on) { background: #F1EEE8; }
     button.cal-open:not(.cal-on):hover { background: #E8DFD0; }
     ::selection { background: #cfe3de; color: #14221F; }
+    .crew-grid { display: grid; grid-template-columns: 1fr; gap: 10px; }
+    @media (min-width: 640px) { .crew-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    .crew-card { text-align: left; border-radius: 1.25rem; border: 1px solid rgba(15,61,51,.12); background: #FBFAF7; padding: 14px 16px; }
+    .crew-card.crew-on { border-color: #0F3D33; box-shadow: 0 0 0 2px rgba(15,61,51,.18); background: #F3EEE4; }
+    .test-badge {
+      display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .12em;
+      text-transform: uppercase; padding: 2px 8px; border-radius: 999px;
+      background: #B8893E; color: #FBFAF7; line-height: 1.4;
+    }
+    .excluded-badge {
+      display: inline-block; font-size: 11px; font-weight: 600; letter-spacing: .04em;
+      text-transform: uppercase; padding: 2px 8px; border-radius: 999px;
+      background: #e7e5e4; color: #44403c; line-height: 1.4;
+    }
+    .big-job-badge {
+      display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .06em;
+      text-transform: uppercase; padding: 2px 8px; border-radius: 999px;
+      background: #fde68a; color: #78350f; line-height: 1.4;
+    }
   </style>
 </head>
 <body class="bg-cream text-ink font-sans antialiased">
@@ -359,8 +378,7 @@ function setSelectedWorkers(ids) {
   const clean = uniqueIds((ids || []).filter(id => workerById(id)));
   state.draft.workerIds = clean;
   state.draft.workerId = clean[0] || '';
-  if (state.draft.startMs && !slotStillOk()) clearSlot();
-  applySuggestedPrice(false);
+  refreshCrewDraft();
   saveDraft();
 }
 function toggleWorker(id) {
@@ -655,9 +673,208 @@ function yardEstimate(draft) {
     hoursMin, hoursMax, hoursMid, priceMin, priceMax, priceMid
   };
 }
+function crewFactor(n) {
+  const k = Math.max(1, Math.round(Number(n) || 1));
+  if (k <= 1) return 1;
+  if (k === 2) return 1.1;
+  if (k === 3) return 1.15;
+  return Math.min(1.25, 1.15 + 0.03 * (k - 3));
+}
+function roundToQuarterHour(hours) {
+  if (!Number.isFinite(hours) || hours <= 0) return 0;
+  // Nearest 15 minutes. Exact ties round down so we do not pad a visit an extra quarter-hour.
+  return Math.max(0.25, Math.floor(hours * 4 + 0.5 - 1e-9) / 4);
+}
+function formatDuration(hours, opts) {
+  const q = roundToQuarterHour(hours);
+  if (!q) return '—';
+  const whole = Math.floor(q + 1e-9);
+  const mins = Math.round((q - whole) * 60);
+  let body;
+  if (!whole) body = mins + ' min';
+  else if (!mins) body = whole === 1 ? '1 hour' : whole + ' hours';
+  else body = (whole === 1 ? '1 hour ' : whole + ' hours ') + mins + ' min';
+  return (opts && opts.approx === false) ? body : ('about ' + body);
+}
+function crewForCount(workHours, n, rateEach) {
+  const helpers = Math.max(1, Math.round(Number(n) || 1));
+  const work = Number(workHours) || 0;
+  const factor = crewFactor(helpers);
+  const rawHours = work > 0 ? (work / helpers) * factor : 0;
+  const crewHours = work > 0 ? roundToQuarterHour(rawHours) : 0;
+  const rate = Number(rateEach) || Number(CONFIG.defaultHourlyRate) || 25;
+  const price = Math.round(crewHours * rate * helpers * 100) / 100;
+  return { helpers, factor, workHours: work, rawHours, crewHours, rate, price };
+}
+function workHoursFromDraft(draft) {
+  const est = yardEstimate(draft);
+  return (est && est.hoursMid) || 0;
+}
+function crewEstimate(draft, n) {
+  const d = draft || state.draft;
+  const helpers = n != null ? n : Math.max(1, helperCount(d) || 1);
+  const est = yardEstimate(d);
+  const rate = Number(CONFIG.defaultHourlyRate) || 25;
+  return Object.assign(crewForCount(est.hoursMid || 0, helpers, rate), {
+    hoursMin: est.hoursMin || 0,
+    hoursMax: est.hoursMax || 0,
+    work: est.work || 0
+  });
+}
+function maxCrewSize(draft) {
+  const d = draft || state.draft;
+  const total = (CONFIG.workers || []).length || 3;
+  if (!d.location) return total;
+  const n = coveringWorkers(d.location).filter(w => w.covers).length;
+  return Math.max(1, n || total);
+}
+function crewComparison(draft) {
+  const d = draft || state.draft;
+  const work = workHoursFromDraft(d);
+  const rate = Number(CONFIG.defaultHourlyRate) || 25;
+  const maxN = maxCrewSize(d);
+  const rows = [];
+  for (let n = 1; n <= maxN; n++) rows.push(crewForCount(work, n, rate));
+  return { workHours: work, selected: helperCount(d) || 0, rows };
+}
+function refreshCrewDraft() {
+  const d = state.draft;
+  if (d.payType === 'hour' && !d.hoursTouched) {
+    const c = crewEstimate(d);
+    if (c.crewHours) d.hours = c.crewHours;
+  }
+  applySuggestedPrice(false);
+  if (d.startMs && !slotStillOk()) clearSlot();
+}
 function suggestedPrice(ids) {
-  const est = yardEstimate();
-  return est && est.priceMid > 0 ? est.priceMid : 0;
+  const c = crewEstimate();
+  return c && c.price > 0 ? c.price : 0;
+}
+function renderCrewComparison(opts) {
+  const work = workHoursFromDraft();
+  if (!(work > 0)) {
+    if (opts && opts.allowEmpty) {
+      return `<div class="mt-4 rounded-2xl border border-forest/10 bg-mist/40 p-4">
+        <p class="text-[11px] uppercase tracking-[0.14em] font-semibold text-teal">Time with a crew</p>
+        <p class="text-sm text-forest/70 mt-1">Set the yard on the Place step to see how long this takes with 1, 2, or 3 helpers. Adding people shortens the visit.</p>
+      </div>`;
+    }
+    return '';
+  }
+  const cmp = crewComparison();
+  const compact = opts && opts.compact;
+  const cards = cmp.rows.map(row => {
+    const on = cmp.selected === row.helpers;
+    const label = row.helpers === 1 ? '1 helper' : row.helpers + ' helpers';
+    return `<div class="crew-card ${on ? 'crew-on' : ''}" ${on ? 'aria-current="true"' : ''}>
+      <p class="text-xs uppercase tracking-[0.12em] font-semibold ${on ? 'text-teal' : 'text-forest/55'}">${esc(label)}${on ? ' · your pick' : ''}</p>
+      <p class="font-display text-xl sm:text-2xl mt-1">${esc(formatDuration(row.crewHours))}</p>
+      <p class="text-sm font-semibold tabular-nums mt-1">${money(row.price)}</p>
+      <p class="text-[11px] text-forest/55 mt-1">${moneyShort(row.rate)} × ${esc(formatDuration(row.crewHours, { approx: false }))} × ${row.helpers}</p>
+    </div>`;
+  }).join('');
+  return `<div class="${compact ? 'mt-5' : 'mt-5'} rounded-3xl border border-forest/10 bg-paper shadow-card p-4 sm:p-5">
+    <p class="text-[11px] uppercase tracking-[0.14em] font-semibold text-teal">Time with a crew</p>
+    <h2 class="${compact ? 'font-semibold mt-1' : 'font-display text-2xl mt-1'}">How long will they be there?</h2>
+    <p class="text-sm text-forest/70 mt-1">This is about ${esc(formatDuration(cmp.workHours, { approx: false }))} of work in total. Adding people shortens the visit — a 3-hour job is about an hour, maybe a little more, with 3 helpers. A little extra time is included so they can work together. The price is the visit time × ${moneyShort(Number(CONFIG.defaultHourlyRate) || 25)} × how many people you pick. The boss can still set the final price.</p>
+    <div class="crew-grid mt-4">${cards}</div>
+    ${!cmp.selected ? '<p class="text-xs text-forest/60 mt-3">Add helpers above to highlight that crew size. A time slot has to be free for everyone you pick.</p>' : ''}
+    ${renderBigJobCallout(opts)}
+  </div>`;
+}
+function requestCrewSummary(req) {
+  if (!req) return null;
+  const n = Number(req.helperCount) || requestWorkerIds(req).length || 1;
+  const est = req.estimate || {};
+  const work = Number(req.workHours != null ? req.workHours : (est.workHours != null ? est.workHours : est.hoursMid)) || 0;
+  let crew = Number(req.crewHours != null ? req.crewHours : (est.crewHours != null ? est.crewHours : 0)) || 0;
+  if (!crew) crew = req.payType === 'hour' ? (Number(req.hours) || 0) : work;
+  return { workHours: work, crewHours: crew, helperCount: n };
+}
+const BIG_JOB_ONE_HOURS = 4;
+const BIG_JOB_TWO_HOURS = 8;
+function coveringHelperIds(draft) {
+  const d = draft || state.draft;
+  if (!d.location) return (CONFIG.workers || []).map(w => w.id);
+  return coveringWorkers(d.location).filter(w => w.covers).map(w => w.id);
+}
+function bigJobAdvice(draft, selectedN) {
+  const d = draft || state.draft;
+  const work = workHoursFromDraft(d);
+  if (!(work > 0)) return null;
+  const rate = Number(CONFIG.defaultHourlyRate) || 25;
+  const maxN = maxCrewSize(d);
+  const one = crewForCount(work, 1, rate);
+  const two = maxN >= 2 ? crewForCount(work, 2, rate) : null;
+  const oneIsBig = one.crewHours > BIG_JOB_ONE_HOURS + 1e-9;
+  const twoIsHuge = !!(two && two.crewHours > BIG_JOB_TWO_HOURS + 1e-9);
+  if (!oneIsBig && !twoIsHuge) return null;
+  let suggested = maxN;
+  for (let k = 1; k <= maxN; k++) {
+    if (crewForCount(work, k, rate).crewHours <= BIG_JOB_ONE_HOURS + 1e-9) { suggested = k; break; }
+  }
+  if (twoIsHuge && maxN >= 3) suggested = Math.max(suggested, 3);
+  const best = crewForCount(work, suggested, rate);
+  const maxRow = crewForCount(work, maxN, rate);
+  const n = selectedN != null ? selectedN : (helperCount(d) || 0);
+  return {
+    workHours: work, one, two, best, suggested, maxN,
+    needsFollowUp: maxRow.crewHours > BIG_JOB_TWO_HOURS + 1e-9,
+    selected: n
+  };
+}
+function isBigJobReq(req) {
+  const s = requestCrewSummary(req);
+  if (!s || !(s.workHours > 0)) return false;
+  const rate = Number(CONFIG.defaultHourlyRate) || 25;
+  const one = crewForCount(s.workHours, 1, rate);
+  const two = crewForCount(s.workHours, 2, rate);
+  return one.crewHours > BIG_JOB_ONE_HOURS + 1e-9 || two.crewHours > BIG_JOB_TWO_HOURS + 1e-9;
+}
+function selectSuggestedCrew(n) {
+  const want = Math.max(1, Math.round(Number(n) || 0));
+  const covering = coveringHelperIds();
+  if (!covering.length) return;
+  const current = selectedWorkerIds().filter(id => covering.includes(id));
+  const fill = covering.filter(id => !current.includes(id));
+  const next = current.concat(fill).slice(0, Math.min(want, covering.length));
+  setSelectedWorkers(next.length ? next : covering.slice(0, want));
+}
+function renderBigJobCallout(opts) {
+  const advice = (opts && opts.advice) || bigJobAdvice();
+  if (!advice) return '';
+  const oneT = formatDuration(advice.one.crewHours);
+  const sugT = formatDuration(advice.best.crewHours);
+  const sugN = advice.suggested;
+  const sugLabel = sugN === 1 ? '1 helper' : sugN + ' helpers';
+  let msg;
+  if (advice.selected >= sugN && sugN > 1) {
+    msg = 'Big job. With ' + sugLabel + ' this should take ' + sugT + '.';
+  } else {
+    msg = 'Big job! This would take ' + oneT + ' with 1 helper. We highly recommend ' + sugLabel + ', which takes ' + sugT + '.';
+  }
+  if (advice.needsFollowUp) {
+    msg += ' This may need more than one day, or a follow-up visit. We can hold up to 8 hours on the first visit.';
+  } else if (advice.one.crewHours > 8 && advice.selected < advice.suggested) {
+    msg += ' With one helper we can only hold 8 hours on the first visit.';
+  }
+  const showBtn = !(opts && opts.hideButton) && advice.selected < sugN && sugN > 1;
+  return `<div class="mt-4 rounded-2xl border border-amber-200 bg-amber-50 text-amber-950 p-4">
+    <p class="font-semibold">Big job</p>
+    <p class="text-sm mt-1">${esc(msg)}</p>
+    <p class="text-xs mt-1">This is only a suggestion. You can still book with fewer people.</p>
+    ${showBtn ? `<button type="button" class="mt-3 px-4 py-2 rounded-full bg-amber-900 text-cream text-sm font-semibold" data-action="use-suggested-crew" data-n="${sugN}">Use ${sugN} helpers</button>` : ''}
+  </div>`;
+}
+function requestTimeBlurb(req) {
+  const s = requestCrewSummary(req);
+  if (!s || !(s.workHours > 0 || s.crewHours > 0)) return '';
+  const n = s.helperCount || 1;
+  const people = n === 1 ? '1 helper' : n + ' helpers';
+  const bits = [];
+  if (s.workHours) bits.push('About ' + formatDuration(s.workHours, { approx: false }) + ' of work in total');
+  if (s.crewHours) bits.push('visit time with ' + people + ': ' + formatDuration(s.crewHours));
+  return bits.join('. ') + '.';
 }
 function setYardPart(key, on, pct) {
   const y = ensureYardDraft();
@@ -665,7 +882,7 @@ function setYardPart(key, on, pct) {
   if (on != null) y.parts[key].on = !!on;
   if (pct != null) y.parts[key].pct = clamp(Number(pct) || 0, 0, 100);
   if (y.parts[key].on && y.parts[key].pct <= 0) y.parts[key].pct = 100;
-  applySuggestedPrice(false);
+  refreshCrewDraft();
   saveDraft();
   updateYardOverlay();
 }
@@ -680,7 +897,7 @@ function clearYardSelection() {
   state.draft.yard.drawn = null;
   state.draft.yard.drawing = [];
   state.drawMode = false;
-  applySuggestedPrice(false);
+  refreshCrewDraft();
   saveDraft();
   updateYardOverlay();
   render();
@@ -708,7 +925,7 @@ function closeDrawnArea() {
   y.drawn = ring;
   y.drawing = [];
   state.drawMode = false;
-  applySuggestedPrice(false);
+  refreshCrewDraft();
   saveDraft();
   updateYardOverlay();
   render();
@@ -726,7 +943,7 @@ function clearDrawnArea() {
   y.drawn = null;
   y.drawing = [];
   state.drawMode = false;
-  applySuggestedPrice(false);
+  refreshCrewDraft();
   saveDraft();
   updateYardOverlay();
   render();
@@ -862,10 +1079,9 @@ function renderYardPanel() {
     estimateHtml = `<div class="mt-4 rounded-2xl bg-mist/70 border border-forest/10 p-4">
       <p class="text-[11px] uppercase tracking-[0.14em] font-semibold text-teal">Estimate</p>
       <p class="mt-1 font-semibold">${sqFtLabel(est.work)} to be done</p>
-      <p class="text-sm text-forest/70 mt-1">About ${est.hoursMin === est.hoursMax ? est.hoursMid + (est.hoursMid === 1 ? ' hour' : ' hours') : (est.hoursMin + '–' + est.hoursMax + ' hours')} per person${jobBits ? ' · ' + jobBits : ''}.</p>
-      <p class="text-sm mt-1">${helpers === 1 ? money(est.priceMin) + (est.priceMax !== est.priceMin ? '–' + money(est.priceMax) : '') + ' at ' + moneyShort(est.rateEach) + ' an hour.' : money(est.priceMin) + '–' + money(est.priceMax) + ' for ' + helpers + ' helpers at ' + moneyShort(est.rateEach) + ' an hour each.'}</p>
-      <p class="text-xs text-forest/60 mt-2">This is an estimate from the lot size and the job type. The boss can set the final price after they see the work.</p>
-      ${est.hoursMid > 8 ? `<p class="text-xs sm:text-sm bg-amber-50 text-amber-950 rounded-xl px-3 py-2 mt-3">This looks like more than one visit (about ${est.hoursMin}–${est.hoursMax} hours). You can draw just the driveway or the part they should do first. We will hold up to 8 hours on the first visit.</p>` : ''}
+      <p class="text-sm text-forest/70 mt-1">About ${est.hoursMin === est.hoursMax ? formatDuration(est.hoursMid, { approx: false }) : (est.hoursMin + '–' + est.hoursMax + ' hours')} of work in total${jobBits ? ' · ' + jobBits : ''}. One person would be there ${esc(formatDuration(est.hoursMid))}. On the next step you can add people to finish sooner.</p>
+      <p class="text-xs text-forest/60 mt-2">This is an estimate from the lot size and the job type. The price is the visit time × ${moneyShort(est.rateEach)} × how many people you pick. The boss can set the final price after they see the work.</p>
+      ${est.hoursMid > 4 ? `<p class="text-xs sm:text-sm bg-amber-50 text-amber-950 rounded-xl px-3 py-2 mt-3">This is a big job for one person (about ${esc(formatDuration(est.hoursMid, { approx: false }))}). Adding helpers on the next step shortens the visit.${est.hoursMid > 8 ? ' If it is still more than 8 hours even with help, it may need more than one day, or a follow-up visit. We can hold up to 8 hours on the first visit. You can also draw just the part they should do first.' : ''}</p>` : ''}
     </div>`;
   } else {
     estimateHtml = `<p class="mt-3 text-sm text-forest/70">Pick the parts of the yard they should do, or draw the area on the map, to get a time and price estimate at ${moneyShort(Number(CONFIG.defaultHourlyRate) || 25)} an hour.</p>`;
@@ -998,7 +1214,7 @@ function renderMonthCalendar() {
   const slots = sel ? openTeamSlots(sel.year, sel.month, sel.day, need) : [];
   const all = sel ? slotsForTeam(sel.year, sel.month, sel.day, need) : [];
   const names = listAnd(selectedWorkers().map(w => w.name));
-  const held = need > 1 ? ('We will hold ' + need + ' hours on ' + (ids.length > 1 ? 'each helper’s calendar' : 'their calendar') + '.') : 'Each opening is a one-hour arrival window.';
+  const held = 'We will hold ' + formatDuration(need, { approx: false }) + ' on ' + (ids.length > 1 ? 'each helper’s calendar' : 'their calendar') + '.';
   let body;
   if (!sel) body = `<p class="text-sm text-forest/70">Pick a day with an open mark.</p>`;
   else if (!canBookYmd(sel.year, sel.month, sel.day)) body = `<p class="text-sm text-forest/70">That day is outside the booking window.</p>`;
@@ -1163,7 +1379,9 @@ const state = {
   saving: false,
   banner: '',
   bannerTone: 'info',
-  previewLock: false
+  previewLock: false,
+  bossMode: 'boss',
+  confirmDeleteId: ''
 };
 
 function emptyDraft() {
@@ -1192,7 +1410,9 @@ function emptyDraft() {
     phone: '',
     priceTouched: false,
     house: null,
-    yard: { parts: {}, drawn: null, drawing: [] }
+    yard: { parts: {}, drawn: null, drawing: [] },
+    blockSlots: false,
+    hoursTouched: false
   };
 }
 function loadDraft() {
@@ -1219,6 +1439,59 @@ function clearDraft() {
 let previewBoss = false;
 function isBoss() {
   return previewBoss || !!(state.user && isAdminEmail(state.user.email));
+}
+function loadBossMode() {
+  try {
+    return sessionStorage.getItem('hirenearby-boss-mode') === 'customer' ? 'customer' : 'boss';
+  } catch (e) { return 'boss'; }
+}
+function saveBossMode(mode) {
+  try { sessionStorage.setItem('hirenearby-boss-mode', mode); } catch (e) {}
+}
+function currentBossMode() {
+  return isBoss() && state.bossMode === 'customer' ? 'customer' : 'boss';
+}
+function bossInCustomerView() {
+  return isBoss() && currentBossMode() === 'customer';
+}
+function isTestReq(r) { return !!(r && r.test === true); }
+function isExcludedReq(r) { return !!(r && r.excluded === true); }
+function countsInCharts(r) {
+  return !!(r && isCounted(r.status) && !isTestReq(r) && !isExcludedReq(r));
+}
+function requestHoldsSlots(r) {
+  if (!r || !r.startMs || isExcludedReq(r)) return false;
+  if (r.status !== 'new' && r.status !== 'accepted') return false;
+  if (isTestReq(r) && r.blockSlots !== true) return false;
+  return true;
+}
+function requestFlagBadges(r) {
+  const bits = [];
+  if (isTestReq(r)) bits.push('<span class="test-badge">TEST</span>');
+  if (isBigJobReq(r)) bits.push('<span class="big-job-badge">Big job</span>');
+  if (isExcludedReq(r)) bits.push('<span class="excluded-badge">Didn\'t happen</span>');
+  return bits.join(' ');
+}
+function statusBadges(r) {
+  const st = (r && r.status) || 'new';
+  return `<span class="inline-flex flex-wrap items-center gap-1.5">
+    <span class="text-[11px] uppercase tracking-wide px-2 py-0.5 rounded-full ${statusTone(st)}">${esc(statusLabel(st))}</span>
+    ${requestFlagBadges(r)}
+  </span>`;
+}
+function setBossMode(mode) {
+  const next = mode === 'customer' ? 'customer' : 'boss';
+  state.bossMode = next;
+  saveBossMode(next);
+  state.confirmDeleteId = '';
+  if (!isBoss()) { render(); return; }
+  if (next === 'customer') {
+    if (state.view === 'admin') state.view = 'mine';
+    if (db && state.user && !unsubMine && !state.previewLock) listenMine();
+  } else if (state.view === 'request' || state.view === 'mine' || state.view === 'confirmation' || state.view === 'welcome') {
+    state.view = 'admin';
+  }
+  render();
 }
 
 async function geoFetch(url, timeoutMs) {
@@ -1974,8 +2247,12 @@ function attachAuth() {
       }
     }
     if (isBoss()) {
-      if (state.view === 'welcome' || state.view === 'auth') state.view = 'admin';
+      state.bossMode = loadBossMode();
+      if (state.view === 'welcome' || state.view === 'auth') {
+        state.view = bossInCustomerView() ? 'mine' : 'admin';
+      }
       listenAdmin();
+      listenMine();
     } else {
       listenMine();
       if (state.view === 'admin') state.view = 'mine';
@@ -2102,7 +2379,7 @@ async function signOutUser() {
 
 /* ===== times, availability, and pay-by-job-or-hour ===== */
 const SITE_TZ = 'America/Chicago';
-const HOUR_CHOICES = [1, 1.5, 2, 3, 4];
+const HOUR_CHOICES = [1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
 
 function siteTz() { return (CONFIG && CONFIG.timeZone) || SITE_TZ; }
 
@@ -2290,12 +2567,11 @@ function neededHours(draft) {
   let raw;
   if (d.payType === 'hour') {
     const h = Number(d.hours);
-    raw = Number.isFinite(h) && h > 0 ? h : (Number(CONFIG.defaultHours) || 2);
+    raw = Number.isFinite(h) && h > 0 ? h : (crewEstimate(d).crewHours || Number(CONFIG.defaultHours) || 2);
   } else {
-    const est = yardEstimate(d);
-    raw = (est && est.hoursMid) ? est.hoursMid : 1;
+    raw = crewEstimate(d).crewHours || 1;
   }
-  return Math.max(1, Math.min(maxHoldHours(), Math.ceil(raw - 1e-9)));
+  return roundToQuarterHour(Math.min(maxHoldHours(), Math.max(0.5, raw)));
 }
 
 function busySlotId(workerId, startMs) { return String(workerId) + '_' + String(startMs); }
@@ -2393,7 +2669,11 @@ function setPayType(type) {
   d.payType = type === 'hour' ? 'hour' : 'job';
   d.priceTouched = false;
   if (d.payType === 'hour') {
-    if (!Number(d.hours)) d.hours = Number(CONFIG.defaultHours) || 2;
+    if (!d.hoursTouched) {
+      const c = crewEstimate(d);
+      if (c.crewHours) d.hours = c.crewHours;
+      else if (!Number(d.hours)) d.hours = Number(CONFIG.defaultHours) || 2;
+    }
     syncHourPrice();
     if (d.startMs && !slotStillOk()) clearSlot();
   } else {
@@ -2408,12 +2688,11 @@ function syncHourPrice() {
   const rateEach = Number(CONFIG.defaultHourlyRate) || 25;
   d.rate = helperCount(d) ? (helperRateSum(d) / helperCount(d)) : rateEach;
   let hours = Number(d.hours);
-  if (!Number.isFinite(hours) || hours <= 0) {
-    const est = yardEstimate(d);
-    hours = est.hoursMid || Number(CONFIG.defaultHours) || 2;
-    hours = Math.min(hours, maxHoldHours());
+  if (!d.hoursTouched || !Number.isFinite(hours) || hours <= 0) {
+    const c = crewEstimate(d);
+    hours = c.crewHours || Number(d.hours) || Number(CONFIG.defaultHours) || 2;
   }
-  hours = clamp(Math.round(hours * 2) / 2, 0.5, 12);
+  hours = clamp(roundToQuarterHour(hours) || 0.5, 0.5, 12);
   d.hours = hours;
   const n = Math.max(1, helperCount(d) || 1);
   d.price = String(Math.round(d.rate * hours * n * 100) / 100);
@@ -2449,7 +2728,7 @@ function renderDayPicker(workerId) {
   }).join('');
   const slots = sel ? openSlotsForDay(workerId, sel.year, sel.month, sel.day, need) : [];
   const all = sel ? slotsForDay(workerId, sel.year, sel.month, sel.day, need) : [];
-  const held = need > 1 ? ('We will hold ' + need + ' hours on their calendar.') : 'Each opening is a one-hour arrival window.';
+  const held = 'We will hold ' + formatDuration(need, { approx: false }) + ' on their calendar.';
   let body;
   if (!sel) body = `<p class="text-sm text-forest/70">No days are open right now.</p>`;
   else if (!all.length) body = `<p class="text-sm text-forest/70">They do not work this day.</p>`;
@@ -2495,20 +2774,22 @@ function renderStep4() {
   const names = listAnd(people.map(w => w.name));
   const first = people[0];
   const est = yardEstimate(d);
-  const sug = est.priceMid || 0;
   const ven = first ? workerVenmo(first) : venmoHandle(CONFIG.defaultVenmo);
   const rate = Number(CONFIG.defaultHourlyRate) || 25;
   const nHelp = Math.max(1, helperCount() || 1);
   const tips = TIP_PERCENTS.map(p => `<button type="button" class="px-3 py-1.5 rounded-full text-sm font-medium ${d.tipMode==='percent' && Number(d.tipPercent)===p ? 'bg-forest text-cream' : 'bg-sand hover:bg-sand'}" data-action="tip-percent" data-p="${p}">${p === 0 ? 'No tip' : p + '%'}</button>`).join('');
-  const hourBtns = HOUR_CHOICES.map(h => `<button type="button" class="px-3 py-1.5 rounded-full text-sm font-medium ${Number(d.hours)===h ? 'bg-forest text-cream' : 'bg-sand'}" data-action="pick-hours" data-h="${h}">${h === 1 ? '1 hour' : h + ' hours'}</button>`).join('');
+  const hourBtns = HOUR_CHOICES.map(h => `<button type="button" class="px-3 py-1.5 rounded-full text-sm font-medium ${Number(d.hours)===h ? 'bg-forest text-cream' : 'bg-sand'}" data-action="pick-hours" data-h="${h}">${esc(formatDuration(h, { approx: false }))}</button>`).join('');
   const photos = people.map(w => photoEl(w, 'h-12 w-12')).join('');
+  const crew = crewEstimate(d);
+  const sugCrew = crew.price || 0;
   const estLine = est.work >= 1 && est.hoursMid
-    ? ('About ' + (est.hoursMin === est.hoursMax ? (est.hoursMid + (est.hoursMid === 1 ? ' hour' : ' hours')) : (est.hoursMin + '–' + est.hoursMax + ' hours')) + ' for this yard, ' + moneyShort(rate) + ' an hour per helper' + (nHelp > 1 ? (', ' + money(est.priceMin) + '–' + money(est.priceMax) + ' for ' + nHelp + ' helpers') : (' · ' + money(est.priceMin) + (est.priceMax !== est.priceMin ? '–' + money(est.priceMax) : ''))) + '. The boss can set the final price.')
-    : ('Estimates are ' + moneyShort(rate) + ' an hour per helper. The boss can set the final price.');
+    ? ('This is ' + formatDuration(est.hoursMid, { approx: false }) + ' of work in total. With ' + (nHelp === 1 ? '1 helper' : nHelp + ' helpers') + ' the visit is ' + formatDuration(crew.crewHours) + ' and about ' + money(crew.price) + ' (' + moneyShort(rate) + ' × visit time × ' + nHelp + '). The boss can set the final price.')
+    : ('Estimates are ' + moneyShort(rate) + ' an hour times the visit time times how many helpers you pick. The boss can set the final price.');
   return `<section>
     <h1 class="font-display text-3xl">When should they come?</h1>
     <p class="text-forest/70 mt-2">${people.length ? 'Pick a day, then an open time with ' + esc(names) + '. A slot has to be free for every person you picked.' : 'Pick who should come, then choose a time.'}</p>
     ${people.length ? `<div class="mt-5 flex items-center gap-3 bg-paper rounded-2xl p-3 shadow-card"><div class="flex -space-x-2">${photos}</div><div><p class="font-semibold">${esc(names)}</p><p class="text-xs text-forest/60">${esc((d.jobTypes||[]).map(id => (jobTypeById(id)||{}).label).filter(Boolean).join(', '))}${nHelp > 1 ? ' · ' + nHelp + ' helpers' : ''}</p></div></div>` : ''}
+    ${renderCrewComparison({ compact: true })}
     <div class="mt-5 bg-paper rounded-3xl shadow-card border border-forest/10 p-4 sm:p-5">
       ${people.length ? renderMonthCalendar() : '<p class="text-sm text-forest/70">Go back and choose who should come so we can show open times.</p>'}
     </div>
@@ -2518,7 +2799,7 @@ function renderStep4() {
     <div class="mt-4 grid sm:grid-cols-2 gap-3">
       <button type="button" class="text-left rounded-2xl border ${d.payType!=='hour'?'border-forest ring-2 ring-forest/20 bg-paper':'border-forest/15 bg-paper'} p-4" data-action="pay-type" data-type="job">
         <span class="font-semibold">By the job</span>
-        <span class="block text-sm text-forest/70 mt-1">A flat price for the whole job.${sug ? ' Estimate: ' + moneyShort(est.priceMin) + (est.priceMax !== est.priceMin ? '–' + moneyShort(est.priceMax) : '') + '.' : ''}</span>
+        <span class="block text-sm text-forest/70 mt-1">A flat price for the whole job.${sugCrew ? ' Estimate: ' + money(sugCrew) + ' for this crew.' : ''}</span>
       </button>
       <button type="button" class="text-left rounded-2xl border ${d.payType==='hour'?'border-forest ring-2 ring-forest/20 bg-paper':'border-forest/15 bg-paper'} p-4" data-action="pay-type" data-type="hour">
         <span class="font-semibold">By the hour</span>
@@ -2539,7 +2820,7 @@ function renderStep4() {
       <label class="block text-sm font-medium">Job price (USD)
         <input name="price" type="number" min="1" max="5000" step="1" class="block mt-1 w-full sm:w-56 rounded-xl border border-forest/15 bg-paper px-3.5 py-2.5 text-lg" value="${esc(d.price)}" />
       </label>
-      ${sug ? `<p class="text-xs text-forest/60 mt-1">Estimate for this yard and job: ${moneyShort(est.priceMin)}${est.priceMax !== est.priceMin ? '–' + moneyShort(est.priceMax) : ''}. You can change this. The boss sets the final amount.</p>` : `<p class="text-xs text-forest/60 mt-1">Type the amount you agree to pay for the job. The boss can set the final price.</p>`}
+      ${sugCrew ? `<p class="text-xs text-forest/60 mt-1">Estimate for this crew and yard: ${money(sugCrew)}. You can change this. The boss sets the final amount.</p>` : `<p class="text-xs text-forest/60 mt-1">Type the amount you agree to pay for the job. The boss can set the final price.</p>`}
     </div>`}
 
     <div class="mt-5">
@@ -2584,6 +2865,14 @@ function renderStep4() {
       <p class="text-forest/70">${esc(names)} · ${esc((d.jobTypes||[]).map(id => (jobTypeById(id)||{}).label).filter(Boolean).join(', '))}</p>
       <p class="mt-1">${d.payType==='hour' ? esc(payTypeLabel(Object.assign({}, d, { helperCount: nHelp, rate, hours: d.hours }))) + ' = ' : ''}${money(Number(d.price)||0)} + ${money(Number(d.tip)||0)} tip = <strong>${money((Number(d.price)||0)+(Number(d.tip)||0))}</strong> · ${d.payMethod==='venmo' ? 'Venmo' : 'Cash'}</p>
     </div>` : ''}
+    ${bossInCustomerView() ? `<div class="mt-6 rounded-2xl border border-gold/40 bg-gold/10 p-4">
+      <p class="flex items-center gap-2 font-semibold"><span class="test-badge">TEST</span> This booking is a test</p>
+      <p class="text-sm text-forest/80 mt-2">It will be saved with a TEST badge, will not count in revenue, tips, or charts, and by default will not hold times for real customers.</p>
+      <label class="mt-3 flex items-start gap-2 text-sm">
+        <input type="checkbox" name="blockSlots" class="mt-0.5" ${d.blockSlots ? 'checked' : ''} />
+        <span>Hold these times so real customers cannot book them. Leave this off unless you want to rehearse a full calendar block.</span>
+      </label>
+    </div>` : ''}
   </section>`;
 }
 
@@ -2598,7 +2887,7 @@ function adminTabs() {
 function upcomingRequests() {
   const now = Date.now() - 15 * 60 * 1000;
   return state.allRequests
-    .filter(r => (r.status === 'new' || r.status === 'accepted') && requestEndMs(r) >= now)
+    .filter(r => !isExcludedReq(r) && (r.status === 'new' || r.status === 'accepted') && requestEndMs(r) >= now)
     .sort((a, b) => requestStartMs(a) - requestStartMs(b));
 }
 
@@ -2624,7 +2913,7 @@ function renderUpcoming() {
   return `<div class="max-w-6xl mx-auto px-4 sm:px-6 py-8 sm:py-10">
     <p class="text-xs uppercase tracking-[0.18em] text-teal font-semibold">Boss dashboard</p>
     <h1 class="font-display text-3xl sm:text-4xl mt-1">Upcoming jobs</h1>
-    <p class="text-sm text-forest/70 mt-2 max-w-2xl">New and accepted work, soonest first. Done, paid, and canceled jobs are left off this list.</p>
+    <p class="text-sm text-forest/70 mt-2 max-w-2xl">New and accepted work, soonest first. Done, paid, canceled, and Didn’t happen jobs are left off this list. TEST bookings still show here, clearly marked.</p>
     ${adminTabs()}
     ${!groups.length ? `<div class="bg-paper rounded-3xl shadow-card p-8 text-forest/70">No upcoming jobs. When a customer books a time, it will show up here.</div>` : groups.map(g => `
       <section class="mb-6">
@@ -2633,7 +2922,7 @@ function renderUpcoming() {
           <article class="bg-paper rounded-2xl shadow-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-3">
             <div class="sm:w-48 shrink-0">
               <p class="font-display text-lg whitespace-nowrap">${esc(formatSlot(requestStartMs(r), requestEndMs(r), false))}</p>
-              <span class="text-[11px] uppercase tracking-wide px-2 py-0.5 rounded-full ${statusTone(r.status)}">${esc(statusLabel(r.status))}</span>
+              ${statusBadges(r)}
             </div>
             <div class="min-w-0 flex-1">
               <p class="font-semibold">${esc(r.customerName || 'Customer')} · ${esc(r.workerName || '')}</p>
@@ -2847,8 +3136,8 @@ async function submitRequest() {
     render();
     return;
   }
-  if (isBoss()) {
-    state.formErr = 'The boss account is for the dashboard. Sign out and make a customer account to send a test request.';
+  if (isBoss() && !bossInCustomerView()) {
+    state.formErr = 'Switch to Customer view to send a test request, or sign out and use a regular customer account.';
     render();
     return;
   }
@@ -2897,7 +3186,9 @@ async function submitRequest() {
     total: Math.round((price + tip) * 100) / 100,
     payType: d.payType === 'hour' ? 'hour' : 'job',
     rate: Number(d.rate) || workerRate(worker),
-    hours: d.payType === 'hour' ? (Number(d.hours) || 0) : (yardEstimate(d).hoursMid || 0),
+    hours: d.payType === 'hour' ? (Number(d.hours) || 0) : (crewEstimate(d).crewHours || 0),
+    workHours: crewEstimate(d).workHours || 0,
+    crewHours: d.payType === 'hour' ? (Number(d.hours) || crewEstimate(d).crewHours || 0) : (crewEstimate(d).crewHours || 0),
     payMethod: d.payMethod,
     venmoHandle: d.payMethod === 'venmo' ? workerVenmo(worker) : '',
     startMs: d.startMs,
@@ -2907,6 +3198,7 @@ async function submitRequest() {
     dateTimeIso: new Date(d.startMs).toISOString(),
     estimate: (function () {
       const est = yardEstimate(d);
+      const crewEst = crewEstimate(d);
       const y = d.yard || {};
       const meas = est.meas;
       return {
@@ -2917,8 +3209,12 @@ async function submitRequest() {
         hoursMin: est.hoursMin || 0,
         hoursMax: est.hoursMax || 0,
         hoursMid: est.hoursMid || 0,
-        priceMin: est.priceMin || 0,
-        priceMax: est.priceMax || 0,
+        workHours: crewEst.workHours || est.hoursMid || 0,
+        crewHours: d.payType === 'hour' ? (Number(d.hours) || crewEst.crewHours || 0) : (crewEst.crewHours || 0),
+        helperCount: workers.length,
+        factor: crewEst.factor || 1,
+        priceMin: crewEst.price || 0,
+        priceMax: crewEst.price || 0,
         parts: ['front', 'back', 'left', 'right'].reduce((acc, k) => {
           const sel = (y.parts && y.parts[k]) || {};
           acc[k] = { on: !!sel.on, pct: Number(sel.pct) || 0 };
@@ -2932,6 +3228,10 @@ async function submitRequest() {
     updatedAt: nowStamp,
     createdAtMs: Date.now()
   };
+  if (bossInCustomerView()) {
+    payload.test = true;
+    payload.blockSlots = !!d.blockSlots;
+  }
   if (ids.some(id => isSlotTaken(id, d.startMs, d.endMs))) {
     state.formErr = 'That time was just booked for one of the people you picked. Please pick another slot.';
     render();
@@ -2944,10 +3244,13 @@ async function submitRequest() {
       const id = 'preview-' + Date.now();
       const req = Object.assign({ id, createdAtMs: Date.now(), customerId: state.user.uid }, payload);
       state.myRequests = [req].concat(state.myRequests || []);
-      state.busySlots = (state.busySlots || []).concat(ids.map(wid => ({
-        id: busySlotId(wid, d.startMs), workerId: wid,
-        startMs: d.startMs, endMs: d.endMs, requestId: id, customerId: state.user.uid
-      })));
+      state.allRequests = [req].concat(state.allRequests || []);
+      if (requestHoldsSlots(req)) {
+        state.busySlots = (state.busySlots || []).concat(ids.map(wid => ({
+          id: busySlotId(wid, d.startMs), workerId: wid,
+          startMs: d.startMs, endMs: d.endMs, requestId: id, customerId: state.user.uid
+        })));
+      }
       maybeEmailNotice(req);
       state.selectedId = id;
       state.view = 'confirmation';
@@ -2959,15 +3262,17 @@ async function submitRequest() {
     const ref = db.collection('hire_requests').doc();
     const batch = db.batch();
     batch.set(ref, payload);
-    ids.forEach(wid => {
-      batch.set(db.collection('hire_busy_slots').doc(busySlotId(wid, d.startMs)), {
-        workerId: wid,
-        startMs: d.startMs,
-        endMs: d.endMs,
-        requestId: ref.id,
-        customerId: state.user.uid
+    if (!payload.test || payload.blockSlots === true) {
+      ids.forEach(wid => {
+        batch.set(db.collection('hire_busy_slots').doc(busySlotId(wid, d.startMs)), {
+          workerId: wid,
+          startMs: d.startMs,
+          endMs: d.endMs,
+          requestId: ref.id,
+          customerId: state.user.uid
+        });
       });
-    });
+    }
     await batch.commit();
     try {
       await db.collection('hire_users').doc(state.user.uid).set({
@@ -3031,15 +3336,52 @@ function freeBusySlotIds(req) {
 }
 
 function applyLocalStatus(id, status, extras) {
-  const patch = Object.assign({ status }, extras || {});
+  const patch = Object.assign({}, extras || {});
+  if (status) patch.status = status;
   const touch = arr => (arr || []).map(r => r.id === id ? Object.assign({}, r, patch) : r);
   state.myRequests = touch(state.myRequests);
   state.allRequests = touch(state.allRequests);
-  if (status === 'canceled' || status === 'done' || status === 'paid') {
-    const req = (state.myRequests || []).concat(state.allRequests || []).find(r => r.id === id);
-    const sids = freeBusySlotIds(req);
-    if (sids.length) state.busySlots = (state.busySlots || []).filter(s => s.requestId !== id && !sids.includes(s.id));
+  const req = (state.myRequests || []).concat(state.allRequests || []).find(r => r.id === id);
+  syncLocalSlotsFor(req);
+}
+
+function syncLocalSlotsFor(req) {
+  if (!req) return;
+  const sids = freeBusySlotIds(req);
+  state.busySlots = (state.busySlots || []).filter(s => s.requestId !== req.id && !sids.includes(s.id));
+  if (requestHoldsSlots(req)) {
+    requestWorkerIds(req).forEach(wid => {
+      state.busySlots.push({
+        id: busySlotId(wid, req.startMs),
+        workerId: wid,
+        startMs: req.startMs,
+        endMs: req.endMs,
+        requestId: req.id,
+        customerId: req.customerId
+      });
+    });
   }
+}
+
+function slotWritesFor(req) {
+  const out = { deletes: [], creates: [] };
+  if (!req || !req.startMs) return out;
+  const ids = requestWorkerIds(req);
+  if (requestHoldsSlots(req)) {
+    ids.forEach(wid => {
+      out.creates.push({
+        id: busySlotId(wid, req.startMs),
+        workerId: wid,
+        startMs: req.startMs,
+        endMs: req.endMs,
+        requestId: req.id,
+        customerId: req.customerId
+      });
+    });
+  } else {
+    ids.forEach(wid => out.deletes.push(busySlotId(wid, req.startMs)));
+  }
+  return out;
 }
 
 async function cancelMine(id) {
@@ -3070,26 +3412,32 @@ async function cancelMine(id) {
 
 async function setAdminStatus(id, status, extras) {
   if (!isBoss()) return;
-  if (!STATUS_META[status]) return;
-  const req = (state.allRequests || []).find(r => r.id === id);
-  const patch = { status };
+  if (status && !STATUS_META[status]) return;
+  const req = (state.allRequests || []).find(r => r.id === id) || (state.myRequests || []).find(r => r.id === id);
+  if (!req) return;
+  const patch = {};
+  if (status) patch.status = status;
   if (extras) {
     if (extras.priceFinal != null) patch.priceFinal = extras.priceFinal;
     if (extras.hoursFinal != null) patch.hoursFinal = extras.hoursFinal;
     if (extras.price != null) patch.price = extras.price;
     if (extras.hours != null) patch.hours = extras.hours;
     if (extras.tip != null) patch.tip = extras.tip;
+    if (extras.excluded === true || extras.excluded === false) patch.excluded = extras.excluded;
     if (patch.priceFinal != null || extras.tip != null || extras.price != null) {
       const price = patch.priceFinal != null ? patch.priceFinal : requestPrice(Object.assign({}, req, patch));
       const tip = patch.tip != null ? patch.tip : (Number(req && req.tip) || 0);
       patch.total = Math.round((price + tip) * 100) / 100;
     }
   }
+  const next = Object.assign({}, req, patch);
+  const writes = slotWritesFor(next);
   try {
     if (state.previewLock || !db) {
-      applyLocalStatus(id, status, patch);
+      applyLocalStatus(id, patch.status, patch);
       state.pendingStatus = '';
       state.finalDraft = null;
+      state.confirmDeleteId = '';
       render();
       return;
     }
@@ -3097,15 +3445,70 @@ async function setAdminStatus(id, status, extras) {
     batch.update(db.collection('hire_requests').doc(id), Object.assign({
       updatedAt: firebase.firestore.FieldValue.serverTimestamp()
     }, patch));
-    if (status === 'canceled' || status === 'done' || status === 'paid') {
-      freeBusySlotIds(req).forEach(sid => batch.delete(db.collection('hire_busy_slots').doc(sid)));
-    }
+    writes.deletes.forEach(sid => batch.delete(db.collection('hire_busy_slots').doc(sid)));
+    writes.creates.forEach(slot => batch.set(db.collection('hire_busy_slots').doc(slot.id), {
+      workerId: slot.workerId,
+      startMs: slot.startMs,
+      endMs: slot.endMs,
+      requestId: slot.requestId,
+      customerId: slot.customerId
+    }));
     await batch.commit();
     state.pendingStatus = '';
     state.finalDraft = null;
+    state.confirmDeleteId = '';
   } catch (err) {
     state.banner = err.code === 'permission-denied'
       ? 'You cannot change status yet. Put your login email in the Firestore rules and paste them into Firebase.'
+      : authErrorMessage(err);
+    state.bannerTone = 'warn';
+    render();
+  }
+}
+
+async function setAdminExcluded(id, excluded) {
+  if (!isBoss()) return;
+  const req = (state.allRequests || []).find(r => r.id === id);
+  if (!req) return;
+  if (excluded && !confirm('Exclude this job from charts and totals, and free its time slots? You can undo this later. Choose this if the job did not happen.')) return;
+  await setAdminStatus(id, req.status, { excluded: !!excluded });
+  if (!state.banner) {
+    state.banner = excluded
+      ? 'This job is marked Didn’t happen. It is out of the charts and its times are free.'
+      : 'This job is back in the charts if its status is Done or Paid.';
+    state.bannerTone = 'info';
+  }
+  render();
+}
+
+async function deleteAdminJob(id) {
+  if (!isBoss()) return;
+  const req = (state.allRequests || []).find(r => r.id === id) || (state.myRequests || []).find(r => r.id === id);
+  if (!req) return;
+  try {
+    if (state.previewLock || !db) {
+      state.myRequests = (state.myRequests || []).filter(r => r.id !== id);
+      state.allRequests = (state.allRequests || []).filter(r => r.id !== id);
+      const sids = freeBusySlotIds(req);
+      state.busySlots = (state.busySlots || []).filter(s => s.requestId !== id && !sids.includes(s.id));
+      state.selectedId = state.selectedId === id ? null : state.selectedId;
+      state.confirmDeleteId = '';
+      state.banner = 'Job deleted in this preview.';
+      state.bannerTone = 'info';
+      render();
+      return;
+    }
+    const batch = db.batch();
+    batch.delete(db.collection('hire_requests').doc(id));
+    freeBusySlotIds(req).forEach(sid => batch.delete(db.collection('hire_busy_slots').doc(sid)));
+    await batch.commit();
+    state.selectedId = state.selectedId === id ? null : state.selectedId;
+    state.confirmDeleteId = '';
+    state.banner = 'Job deleted. It is out of the charts and its times are free.';
+    state.bannerTone = 'info';
+  } catch (err) {
+    state.banner = err.code === 'permission-denied'
+      ? 'Could not delete this job. Paste the updated Firestore rules from SETUP.md into Firebase, then try again.'
       : authErrorMessage(err);
     state.bannerTone = 'warn';
     render();
@@ -3119,7 +3522,7 @@ function countedRequests(range) {
     : range === 'week' ? now - 6 * 86400000
     : now - 29 * 86400000;
   const startMs = range === 'week' || range === 'month' ? startOfLocalDay(start) : start;
-  return state.allRequests.filter(r => isCounted(r.status) && (r.createdAtMs || 0) >= startMs);
+  return state.allRequests.filter(r => countsInCharts(r) && (r.createdAtMs || 0) >= startMs);
 }
 
 function startOfLocalDay(ms) {
@@ -3303,6 +3706,8 @@ function renderHeader() {
   const brand = esc(CONFIG.brandName);
   const signed = !!state.user;
   const boss = isBoss();
+  const customerView = bossInCustomerView();
+  const mode = currentBossMode();
   return `
     <header class="sticky top-0 z-[500] backdrop-blur bg-cream/90 border-b border-forest/10">
       <div class="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center gap-3">
@@ -3311,15 +3716,26 @@ function renderHeader() {
           <span class="font-display font-semibold text-[1.05rem] sm:text-lg tracking-tight">${brand}</span>
         </button>
         <nav class="ml-auto flex items-center gap-0.5 sm:gap-2 text-xs sm:text-sm flex-nowrap">
-          ${boss ? navBtn('admin', 'Dashboard') : ''}
-          ${signed && !boss ? navBtn('request', 'New', 'New request') : ''}
-          ${signed && !boss ? navBtn('mine', 'Requests', 'My requests') : ''}
+          ${boss && !customerView ? navBtn('admin', 'Dashboard') : ''}
+          ${signed && (!boss || customerView) ? navBtn('request', 'New', 'New request') : ''}
+          ${signed && (!boss || customerView) ? navBtn('mine', 'Requests', 'My requests') : ''}
           ${!signed ? `<button type="button" class="hidden sm:inline-flex px-3 py-1.5 rounded-full hover:bg-forest/5" data-action="nav" data-view="request">Get help</button>` : ''}
           ${signed ? `<span class="hidden md:inline text-forest/70 max-w-[14rem] truncate">${esc((state.profile && state.profile.name) || state.user.email)}</span>
             <button type="button" class="px-2.5 sm:px-3 py-1.5 rounded-full hover:bg-forest/5" data-action="signout">Sign out</button>`
             : `<button type="button" class="px-3.5 py-1.5 rounded-full bg-forest text-cream hover:bg-teal" data-action="nav" data-view="auth">Sign in</button>`}
         </nav>
       </div>
+      ${boss ? `<div class="border-t border-cream/15 bg-forest text-cream">
+        <div class="max-w-6xl mx-auto px-4 sm:px-6 py-2 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4">
+          <p class="text-sm font-medium">${customerView
+            ? 'Customer view — bookings you make here are marked TEST, never count in revenue, and by default do not hold times for real customers.'
+            : 'You’re signed in as the boss. Switch to Customer view to book a test job the way a customer would.'}</p>
+          <div class="sm:ml-auto flex rounded-full bg-ink/30 p-0.5 shrink-0" role="group" aria-label="Switch between Boss view and Customer view">
+            <button type="button" class="px-3.5 py-1.5 rounded-full text-sm font-semibold ${mode==='boss'?'bg-cream text-forest':'text-cream/90 hover:bg-cream/10'}" data-action="boss-mode" data-mode="boss">Boss view</button>
+            <button type="button" class="px-3.5 py-1.5 rounded-full text-sm font-semibold ${mode==='customer'?'bg-cream text-forest':'text-cream/90 hover:bg-cream/10'}" data-action="boss-mode" data-mode="customer">Customer view</button>
+          </div>
+        </div>
+      </div>` : ''}
     </header>`;
 }
 function navBtn(view, shortLabel, longLabel) {
@@ -3633,7 +4049,7 @@ function renderStep3() {
   const n = selectedIds.length;
   return `<section>
     <h1 class="font-display text-3xl">Who do you want to hire?</h1>
-    <p class="text-forest/70 mt-2">${loc ? 'You can pick more than one person, or everyone who covers ' + esc(loc.address) + '. Each helper is ' + moneyShort(Number(CONFIG.defaultHourlyRate) || 25) + ' an hour, and the total scales with how many you pick. A time has to be free for all of them.' : 'Set your place first so we can see who can come to you.'}</p>
+    <p class="text-forest/70 mt-2">${loc ? 'You can pick more than one person, or everyone who covers ' + esc(loc.address) + '. Adding people shortens the visit. The price is the visit time × ' + moneyShort(Number(CONFIG.defaultHourlyRate) || 25) + ' × how many you pick. A time has to be free for all of them.' : 'Set your place first so we can see who can come to you.'}</p>
     ${list.some(w => w.covers) ? `<div class="mt-4 flex flex-wrap gap-2">
       <button type="button" class="px-4 py-2 rounded-full border border-forest/15 bg-paper text-sm font-semibold" data-action="select-all-workers">Select all who cover this house</button>
       ${n ? `<button type="button" class="px-4 py-2 rounded-full border border-forest/15 text-sm font-semibold" data-action="clear-workers">Clear</button>` : ''}
@@ -3641,6 +4057,7 @@ function renderStep3() {
     ${n ? `<p class="mt-3 text-sm font-semibold text-forest">${n === 1 ? '1 helper selected' : n + ' helpers selected'} · ${moneyShort(Number(CONFIG.defaultHourlyRate) || 25)} an hour each</p>` : ''}
     ${none ? `<p class="mt-4 text-sm bg-amber-50 text-amber-950 rounded-xl px-3 py-2">Nobody in the list covers this place yet. The work area is ${esc(CONFIG.serviceArea.label)}.</p>` : ''}
     <div class="mt-5 grid gap-4">${cards}</div>
+    ${renderCrewComparison()}
   </section>`;
 }
 
@@ -3654,7 +4071,7 @@ function requestCard(req, opts) {
         <p class="font-semibold">${esc(admin ? (req.customerName || 'Customer') : requestWorkerLabel(req))}</p>
         <p class="text-sm text-forest/70">${esc(jobs) || 'Job'}</p>
       </div>
-      <span class="text-[11px] uppercase tracking-wide px-2 py-0.5 rounded-full ${statusTone(st)}">${esc(statusLabel(st))}</span>
+      ${statusBadges(req)}
     </div>
     <p class="text-sm mt-2">${esc(fmtWhenReq(req))}</p>
     <p class="text-sm">${esc((req.location && req.location.address) || '')}</p>
@@ -3700,7 +4117,10 @@ function renderConfirmation() {
   return `<div class="max-w-lg mx-auto px-4 py-16">
     <div class="bg-paper rounded-3xl shadow-card p-8">
       <p class="text-sm uppercase tracking-[0.16em] text-teal font-semibold">Saved</p>
+      ${isTestReq(req) ? '<p class="mt-2"><span class="test-badge">TEST</span></p><p class="mt-2 text-sm text-forest/80">This is a test booking from the boss account. It does not count in revenue, tips, or charts' + (req.blockSlots ? ', but it is holding these times so real customers cannot book them.' : ', and it does not hold time slots for real customers.') + '</p>' : ''}
       <h1 class="font-display text-3xl mt-1">Request sent to ${esc(requestWorkerLabel(req))}</h1>
+      ${isBigJobReq(req) ? '<p class="mt-2"><span class="big-job-badge">Big job</span></p>' : ''}
+      ${requestTimeBlurb(req) ? '<p class="mt-2 text-sm text-forest/80">' + esc(requestTimeBlurb(req)) + '</p>' : ''}
       <dl class="mt-5 space-y-2 text-sm">
         <div><dt class="text-forest/60">Job</dt><dd>${esc((req.jobTypeLabels||[]).join(', '))}</dd></div>
         ${req.jobNote ? `<div><dt class="text-forest/60">Notes</dt><dd>${esc(req.jobNote)}</dd></div>` : ''}
@@ -3736,7 +4156,7 @@ function renderAdmin() {
       <div>
         <p class="text-xs uppercase tracking-[0.18em] text-teal font-semibold">Boss dashboard</p>
         <h1 class="font-display text-3xl sm:text-4xl mt-1">Work at a glance</h1>
-        <p class="text-sm text-forest/70 mt-2 max-w-2xl">Charts and totals only count jobs marked <strong>Done</strong> or <strong>Paid</strong>, and they use the final price if you edited it. New, accepted, and canceled jobs are left out until you update their status.</p>
+        <p class="text-sm text-forest/70 mt-2 max-w-2xl">Charts and totals only count jobs marked <strong>Done</strong> or <strong>Paid</strong>, and they use the final price if you edited it. Test bookings, jobs marked Didn’t happen, and new, accepted, or canceled jobs are left out.</p>
       </div>
     </div>
     ${adminTabs()}
@@ -3745,7 +4165,7 @@ function renderAdmin() {
       ${kpiCard('New requests', String(news), 'Needs a response', 'all time')}
       ${kpiCard('Revenue', money(sum.price), 'Job prices only', rangeLabel)}
       ${kpiCard('Tips', money(sum.tip), 'Added on top of the job', rangeLabel)}
-      ${kpiCard('Jobs counted', String(sum.count), 'Done or paid', rangeLabel)}
+      ${kpiCard('Jobs counted', String(sum.count), 'Done or paid, no tests', rangeLabel)}
     </div>
 
     <div class="flex flex-wrap items-center gap-2 mb-4">
@@ -3757,7 +4177,7 @@ function renderAdmin() {
       <section class="lg:col-span-3 bg-paper rounded-3xl shadow-card p-5 sm:p-6">
         <div class="flex items-baseline justify-between gap-3 mb-2">
           <h2 class="font-display text-xl">Revenue and tips</h2>
-          <p class="text-xs text-forest/55">Done or paid · ${esc(rangeLabel)}</p>
+          <p class="text-xs text-forest/55">Done or paid, not TEST · ${esc(rangeLabel)}</p>
         </div>
         <p class="text-xs text-forest/60 mb-4">The dark line is job prices. The gold line is tips.</p>
         ${lineChartSvg(timeBuckets(range))}
@@ -3990,12 +4410,14 @@ function renderAdminDetail(req) {
           <div>
             <p class="text-xs uppercase tracking-[0.16em] text-teal font-semibold">Request</p>
             <h2 class="font-display text-2xl mt-1">${esc(req.customerName || 'Customer')}</h2>
+            <p class="mt-2">${statusBadges(req)}</p>
           </div>
           <button type="button" class="px-3 py-1.5 rounded-full border border-forest/15 text-sm" data-action="close-detail">Close</button>
         </div>
         <dl class="mt-5 space-y-3 text-sm">
           <div><dt class="text-forest/55">Status</dt><dd class="mt-1">
             <select name="detailStatus" data-id="${esc(req.id)}" class="w-full rounded-xl border border-forest/15 bg-paper px-3 py-2">${opts}</select>
+            <p class="text-xs text-forest/60 mt-1.5">You can change a job back to any status if you marked it by mistake (for example Paid → Accepted or New).</p>
           </dd></div>
           <div><dt class="text-forest/55">Customer</dt>
             <dd class="mt-0.5">${esc(req.customerName || '')}<br>
@@ -4010,7 +4432,8 @@ function renderAdminDetail(req) {
               <br><a class="underline" href="${esc(zillowSearchUrl(loc.address))}" target="_blank" rel="noopener">View on Zillow</a>
               <br><a class="underline" href="${esc(directionsUrl(workerCenter(workerById(req.workerId)||{}), loc))}" target="_blank" rel="noopener">Get directions in Google Maps</a>` : ''}
           </dd></div>
-          <div><dt class="text-forest/55">Helper</dt><dd class="mt-0.5">${esc(requestWorkerLabel(req))}</dd></div>
+          <div><dt class="text-forest/55">Helper</dt><dd class="mt-0.5">${esc(requestWorkerLabel(req))}${isBigJobReq(req) ? ' <span class="big-job-badge">Big job</span>' : ''}</dd></div>
+          <div><dt class="text-forest/55">Time</dt><dd class="mt-0.5">${esc(requestTimeBlurb(req) || 'No estimate stored.')}${isBigJobReq(req) ? '<br>This was flagged as a big job. Adding helpers shortens the visit. If it is still over 8 hours even with a full crew, it may need more than one day or a follow-up visit.' : ''}</dd></div>
           <div><dt class="text-forest/55">Pay</dt><dd class="mt-0.5">${esc(payTypeLabel(req))}<br>
             ${money(requestPrice(req))} + ${money(req.tip)} tip = <strong>${money(requestTotal(req))}</strong><br>
             ${req.payMethod==='venmo' ? 'Venmo' + (req.venmoHandle ? ' @' + esc(req.venmoHandle) : '') : 'Cash'}
@@ -4018,7 +4441,24 @@ function renderAdminDetail(req) {
           </dd></div>
         </dl>
         ${renderFinalAmountForm(req)}
-        <p class="mt-6 text-xs text-forest/55">Mark a job Done or Paid to include it in the charts. Both of those statuses count as revenue. You can fix the final hours or price when you mark it done.</p>
+        <div class="mt-6 rounded-2xl border border-forest/15 bg-paper p-4">
+          <p class="text-sm font-semibold">Fix a mistake</p>
+          <p class="text-xs text-forest/60 mt-1">Excluded jobs drop out of revenue, tips, and charts, and their time slots are freed. You can undo this. Deleting a job removes it for good.</p>
+          ${isExcludedReq(req)
+            ? `<button type="button" class="mt-3 px-4 py-2 rounded-full border border-forest/15 bg-cream text-sm font-semibold" data-action="unexclude-job" data-id="${esc(req.id)}">Put back in charts</button>`
+            : `<button type="button" class="mt-3 px-4 py-2 rounded-full border border-forest/15 bg-cream text-sm font-semibold" data-action="exclude-job" data-id="${esc(req.id)}">Exclude from charts / Didn’t happen</button>`}
+          ${state.confirmDeleteId === req.id
+            ? `<div class="mt-4 rounded-xl bg-amber-50 border border-amber-200 p-3">
+                <p class="text-sm font-semibold text-amber-950">Delete this job permanently?</p>
+                <p class="text-xs text-amber-950/80 mt-1">It will leave the charts and totals, and its time slots will be freed. This cannot be undone.</p>
+                <div class="mt-3 flex flex-wrap gap-2">
+                  <button type="button" class="px-4 py-2 rounded-full bg-amber-900 text-cream text-sm font-semibold" data-action="confirm-delete-job" data-id="${esc(req.id)}">Yes, delete this job</button>
+                  <button type="button" class="px-4 py-2 rounded-full border border-forest/15 text-sm font-semibold" data-action="cancel-delete-job">Never mind</button>
+                </div>
+              </div>`
+            : `<button type="button" class="mt-3 ml-2 px-4 py-2 rounded-full border border-amber-300 text-amber-950 text-sm font-semibold" data-action="ask-delete-job" data-id="${esc(req.id)}">Delete job</button>`}
+        </div>
+        <p class="mt-6 text-xs text-forest/55">Mark a job Done or Paid to include it in the charts. Both of those statuses count as revenue, unless the job is a TEST or is marked Didn’t happen. You can fix the final hours or price when you mark it done, and you can change the status back if you made a mistake.</p>
       </div>
     </aside>
   </div>`;
@@ -4031,9 +4471,13 @@ async function onClick(ev) {
   if (action === 'nav') {
     const view = btn.getAttribute('data-view');
     if (view === 'request') {
-      if (isBoss()) {
-        state.banner = 'The boss account is for the dashboard. Sign out and use a customer account to send a test request.';
-        state.bannerTone = 'warn';
+      if (isBoss() && !bossInCustomerView()) {
+        setBossMode('customer');
+        state.view = 'request';
+        if (state.user && !state.draft.name) state.draft.name = (state.profile && state.profile.name) || '';
+        if (state.user && !state.draft.email) state.draft.email = state.user.email || '';
+        if (state.user && !state.draft.phone) state.draft.phone = (state.profile && state.profile.phone) || '';
+        return;
       } else {
         state.view = 'request';
         if (state.user && !state.draft.name) state.draft.name = (state.profile && state.profile.name) || '';
@@ -4041,9 +4485,10 @@ async function onClick(ev) {
         if (state.user && !state.draft.phone) state.draft.phone = (state.profile && state.profile.phone) || '';
       }
     } else if (view === 'mine') {
-      state.view = state.user ? (isBoss() ? 'admin' : 'mine') : 'auth';
+      state.view = state.user ? ((isBoss() && !bossInCustomerView()) ? 'admin' : 'mine') : 'auth';
     } else if (view === 'admin') {
-      state.view = isBoss() ? 'admin' : 'welcome';
+      if (isBoss()) { state.bossMode = 'boss'; saveBossMode('boss'); state.view = 'admin'; }
+      else state.view = 'welcome';
     } else if (view === 'auth') {
       state.view = 'auth';
       state.authErr = '';
@@ -4056,7 +4501,13 @@ async function onClick(ev) {
   if (action === 'signout') {
     try { await signOutUser(); } catch (e) { state.banner = authErrorMessage(e); state.bannerTone = 'warn'; }
     previewBoss = false;
+    state.bossMode = 'boss';
+    saveBossMode('boss');
     render();
+    return;
+  }
+  if (action === 'boss-mode') {
+    setBossMode(btn.getAttribute('data-mode') || 'boss');
     return;
   }
   if (action === 'dismiss-banner') { state.banner = ''; render(); return; }
@@ -4089,8 +4540,16 @@ async function onClick(ev) {
     render();
     return;
   }
+  if (action === 'use-suggested-crew') {
+    selectSuggestedCrew(Number(btn.getAttribute('data-n')));
+    state.formErr = '';
+    state.pickedDay = null;
+    render();
+    return;
+  }
   if (action === 'pick-hours') {
     state.draft.hours = Number(btn.getAttribute('data-h'));
+    state.draft.hoursTouched = true;
     syncHourPrice();
     if (state.draft.startMs && !slotStillOk()) {
       clearSlot();
@@ -4245,8 +4704,13 @@ async function onClick(ev) {
     return;
   }
   if (action === 'cancel-request') { cancelMine(btn.getAttribute('data-id')); return; }
-  if (action === 'select-request') { state.selectedId = btn.getAttribute('data-id'); render(); return; }
-  if (action === 'close-detail') { state.selectedId = null; render(); return; }
+  if (action === 'select-request') { state.selectedId = btn.getAttribute('data-id'); state.confirmDeleteId = ''; render(); return; }
+  if (action === 'close-detail') { state.selectedId = null; state.confirmDeleteId = ''; render(); return; }
+  if (action === 'exclude-job') { setAdminExcluded(btn.getAttribute('data-id'), true); return; }
+  if (action === 'unexclude-job') { setAdminExcluded(btn.getAttribute('data-id'), false); return; }
+  if (action === 'ask-delete-job') { state.confirmDeleteId = btn.getAttribute('data-id') || ''; render(); return; }
+  if (action === 'cancel-delete-job') { state.confirmDeleteId = ''; render(); return; }
+  if (action === 'confirm-delete-job') { deleteAdminJob(btn.getAttribute('data-id')); return; }
   if (action === 'chart-range') { state.chartRange = btn.getAttribute('data-range') || 'week'; render(); return; }
   if (action === 'filter-status') { state.adminFilters.status = btn.getAttribute('data-status') || 'all'; render(); return; }
 }
@@ -4270,11 +4734,11 @@ async function onSubmit(ev) {
         state.authMode = 'signin';
       } else if (state.authMode === 'signup') {
         await signUp(email, password, name);
-        state.view = state.draft.jobTypes.length || state.draft.location ? 'request' : (isBoss() ? 'admin' : 'mine');
+        state.view = state.draft.jobTypes.length || state.draft.location ? 'request' : ((isBoss() && !bossInCustomerView()) ? 'admin' : 'mine');
         if (state.view === 'request') state.authMsg = '';
       } else {
         await signIn(email, password);
-        state.view = isBoss() ? 'admin' : (state.draft.jobTypes.length || state.draft.location ? 'request' : 'mine');
+        state.view = (isBoss() && !bossInCustomerView()) ? 'admin' : (state.draft.jobTypes.length || state.draft.location ? 'request' : 'mine');
       }
     } catch (err) {
       state.authErr = authErrorMessage(err);
@@ -4311,6 +4775,7 @@ function onInput(ev) {
       saveDraft();
     } else if (name === 'hours') {
       state.draft.hours = el.value === '' ? '' : Number(el.value);
+      state.draft.hoursTouched = true;
       syncHourPrice();
       if (state.draft.startMs && !slotStillOk()) {
         clearSlot();
@@ -4384,6 +4849,12 @@ async function onChange(ev) {
     if (name === 'hours-start') draft.byWorker[wid][day].start = el.value;
     if (name === 'hours-end') draft.byWorker[wid][day].end = el.value;
     state.hoursMsg = '';
+    render();
+    return;
+  }
+  if (name === 'blockSlots') {
+    state.draft.blockSlots = !!el.checked;
+    saveDraft();
     render();
     return;
   }
@@ -4536,18 +5007,26 @@ function samplePreviewRequests() {
     mk('p4', 2*86400000, 'done', ezra, ['shovel'], ['Shoveling'], 40, 0, 'cash', here, 'Taylor Brooks', sampleSlot(b2.year, b2.month, b2.day, 16, 1), { priceFinal: 45 }),
     mk('p5', 5*86400000, 'paid', gab, ['mowing'], ['Lawn mowing'], 60, 8, 'venmo', nearby, 'Riley Chen', sampleSlot(b5.year, b5.month, b5.day, 15, 2), { payType: 'hour', rate: 25, hours: 1.5, hoursFinal: 1.5, priceFinal: 38 }),
     mk('p6', 8*86400000, 'canceled', owen, ['snow'], ['Snow blowing'], 60, 0, 'cash', east, 'Casey Nguyen', sampleSlot(b5.year, b5.month, b5.day, 10, 1)),
-    mk('p7', 1*86400000, 'paid', ezra, ['cleanup'], ['Yard cleanup'], 70, 15, 'venmo', here, 'Jamie Cole', sampleSlot(b1.year, b1.month, b1.day, 15, 1))
+    mk('p7', 1*86400000, 'paid', ezra, ['cleanup'], ['Yard cleanup'], 70, 15, 'venmo', here, 'Jamie Cole', sampleSlot(b1.year, b1.month, b1.day, 15, 1)),
+    mk('p10', 3*3600000, 'paid', ezra, ['mowing'], ['Lawn mowing'], 999, 150, 'cash', here, 'Ezra Augur', sampleSlot(b1.year, b1.month, b1.day, 16, 1), { test: true, customerId: 'preview-boss', customerEmail: 'ezra@example.com', jobNote: 'TEST booking from Customer view. Must not count in charts.' }),
+    mk('p11', 4*86400000, 'paid', gab, ['mowing'], ['Lawn mowing'], 500, 80, 'cash', nearby, 'Pat Kim', sampleSlot(b3.year, b3.month, b3.day, 16, 1), { excluded: true, jobNote: 'Did not happen — excluded from charts.' }),
+    mk('p12', 90*60000, 'new', owen, ['leaves'], ['Leaf raking'], 40, 0, 'cash', east, 'Ezra Augur', lateToday, { test: true, blockSlots: false, customerId: 'preview-boss', customerEmail: 'ezra@example.com', jobNote: 'Open TEST request. Does not hold a slot.' })
   ];
 }
 
 function sampleBusySlots(requests) {
-  return (requests || samplePreviewRequests())
-    .filter(r => r.status === 'new' || r.status === 'accepted')
-    .map(r => ({
-      id: busySlotId(r.workerId, r.startMs),
-      workerId: r.workerId, startMs: r.startMs, endMs: r.endMs,
-      requestId: r.id, customerId: r.customerId
-    }));
+  const out = [];
+  (requests || samplePreviewRequests()).forEach(r => {
+    if (!requestHoldsSlots(r)) return;
+    requestWorkerIds(r).forEach(wid => {
+      out.push({
+        id: busySlotId(wid, r.startMs),
+        workerId: wid, startMs: r.startMs, endMs: r.endMs,
+        requestId: r.id, customerId: r.customerId
+      });
+    });
+  });
+  return out;
 }
 
 function bindUi() {
@@ -4564,6 +5043,7 @@ function bindUi() {
 function boot() {
   bindUi();
   loadDraft();
+  state.bossMode = loadBossMode();
   try {
     initFirebase();
     attachAuth();
@@ -4638,7 +5118,9 @@ window.__HireNearbyTest = {
     state.banner = '';
     state.user = { uid: 'preview-boss', email: 'ezra@example.com' };
     state.profile = { name: 'Ezra Augur', email: 'ezra@example.com', role: 'admin' };
-    state.view = 'admin';
+    state.bossMode = (opts && opts.bossMode) || 'boss';
+    state.confirmDeleteId = (opts && opts.confirmDeleteId) || '';
+    state.view = state.bossMode === 'customer' ? ((opts && opts.view) || 'mine') : 'admin';
     state.chartRange = (opts && opts.chartRange) || 'week';
     state.adminTab = (opts && opts.tab) || 'overview';
     state.adminFilters = Object.assign({ status: 'all', workerId: 'all', jobType: 'all', sort: 'soonest', date: 'all' }, (opts && opts.filters) || {});
@@ -4723,7 +5205,29 @@ window.__HireNearbyTest = {
   openTeamSlots,
   dayAvailability,
   helperCount,
-  setSelectedWorkers
+  setSelectedWorkers,
+  crewEstimate,
+  crewComparison,
+  crewForCount,
+  crewFactor,
+  formatDuration,
+  neededHours,
+  bigJobAdvice,
+  isBigJobReq,
+  selectSuggestedCrew,
+  workHoursFromDraft,
+  setBossMode,
+  bossInCustomerView,
+  isTestReq,
+  isExcludedReq,
+  countsInCharts,
+  requestHoldsSlots,
+  countedRequests,
+  revenueSummary,
+  setAdminStatus,
+  setAdminExcluded,
+  deleteAdminJob,
+  statusBadges
 };
 
 boot();
