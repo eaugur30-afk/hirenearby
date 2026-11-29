@@ -107,6 +107,22 @@
     .tabular-nums { font-variant-numeric: tabular-nums; }
     textarea, input, select { accent-color: #0F3D33; }
     table select:disabled { opacity: .45; }
+
+    .cal-weekdays, .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+    .cal-weekdays { margin-bottom: 4px; }
+    .cal-weekdays div { text-align: center; font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: rgba(20,34,31,.55); font-weight: 600; padding: 2px 0; }
+    .cal-cell { min-height: 2.6rem; border-radius: 12px; border: 1px solid rgba(15,61,51,.12); background: #FBFAF7; position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 4px 2px 6px; }
+    @media (min-width: 640px) { .cal-cell { min-height: 3.4rem; } }
+    .cal-empty { border: 0; background: transparent; }
+    .cal-num { font-weight: 600; font-size: 0.95rem; line-height: 1; }
+    .cal-dot { width: 6px; height: 6px; border-radius: 99px; background: #1A7A6D; margin-top: 4px; }
+    .cal-full { font-size: 9px; letter-spacing: .04em; text-transform: uppercase; color: rgba(20,34,31,.45); margin-top: 2px; }
+    .cal-on { background: #0F3D33; color: #F3EEE4; border-color: #0F3D33; box-shadow: 0 0 0 2px rgba(15,61,51,.2); }
+    .cal-on .cal-dot { background: #F3EEE4; }
+    .cal-on .cal-full { color: rgba(243,238,228,.8); }
+    button.cal-past, button.cal-closed { opacity: .38; }
+    button.cal-full:not(.cal-on) { background: #F1EEE8; }
+    button.cal-open:not(.cal-on):hover { background: #E8DFD0; }
     ::selection { background: #cfe3de; color: #14221F; }
   </style>
 </head>
@@ -184,7 +200,7 @@ const CONFIG = {
   defaultVenmo: 'Angela-Augur',
 
   // Default hourly rate if a worker does not set their own hourlyRate.
-  defaultHourlyRate: 40,
+  defaultHourlyRate: 25,
   // Suggested hours when a customer picks "By the hour".
   defaultHours: 2,
   // Weekly hours for every worker, unless the boss edits them in the dashboard
@@ -202,21 +218,29 @@ const CONFIG = {
   },
   slotMinutes: 60,
   timeZone: 'America/Chicago',
-  // How many days ahead a customer can book.
-  bookAheadDays: 14,
+  // How many days ahead a customer can book (month calendar can move through this window).
+  bookAheadDays: 180,
 
-  // Suggested flat prices are a starting point for "By the job". The customer can type a different amount.
+  // Zips that include our coverage area. A zip centroid may sit outside the
+  // neighborhood, so Find on these zips should zoom the map, not drop a far pin.
+  coveredZips: ['64116', '64150'],
+
+  // Time and price estimates use these work rates (square feet per hour, a
+  // conservative range) at defaultHourlyRate per helper. There are no set
+  // per-job prices. The boss can still type a final price.
   jobTypes: [
-    { id: 'snow', label: 'Snow blowing', suggestedPrice: 60 },
-    { id: 'leaves', label: 'Leaf raking', suggestedPrice: 50 },
-    { id: 'mowing', label: 'Lawn mowing', suggestedPrice: 45 },
-    { id: 'shovel', label: 'Shoveling', suggestedPrice: 40 },
-    { id: 'cleanup', label: 'Yard cleanup', suggestedPrice: 70 },
-    { id: 'other', label: 'Other', suggestedPrice: 0 }
+    { id: 'snow', label: 'Snow blowing', sqftPerHourMin: 2000, sqftPerHourMax: 4000 },
+    { id: 'leaves', label: 'Leaf raking', sqftPerHourMin: 1200, sqftPerHourMax: 2500 },
+    { id: 'mowing', label: 'Lawn mowing', sqftPerHourMin: 4000, sqftPerHourMax: 7000 },
+    { id: 'shovel', label: 'Shoveling', sqftPerHourMin: 300, sqftPerHourMax: 700 },
+    { id: 'cleanup', label: 'Yard cleanup', sqftPerHourMin: 800, sqftPerHourMax: 1800 },
+    { id: 'other', label: 'Other', sqftPerHourMin: 800, sqftPerHourMax: 1800 }
   ],
 
   // Edit these people. photo can be a file you upload, like 'photos/ezra.jpg'.
   // Leave serviceCenter and serviceRadiusMiles off to use the shared serviceArea above.
+  // To show a real "X miles away", add home: { lat, lng } for that helper.
+  // Do not set home to the shared area center — that made the old distances wrong.
   workers: [
     {
       id: 'ezra',
@@ -225,7 +249,7 @@ const CONFIG = {
       bio: 'Yard work, snow, and cleanup around Briarcliff.',
       skills: ['Snow blowing', 'Shoveling', 'Yard cleanup', 'Lawn mowing'],
       venmo: '',
-      hourlyRate: 40
+      hourlyRate: 25
     },
     {
       id: 'gabriel',
@@ -234,7 +258,7 @@ const CONFIG = {
       bio: 'Lawn, leaves, and yard cleanup in the Briarcliff area.',
       skills: ['Leaf raking', 'Lawn mowing', 'Yard cleanup'],
       venmo: '',
-      hourlyRate: 40
+      hourlyRate: 25
     },
     {
       id: 'owen',
@@ -243,7 +267,7 @@ const CONFIG = {
       bio: 'Snow, leaves, and yard help near Briarcliff.',
       skills: ['Snow blowing', 'Shoveling', 'Leaf raking', 'Yard cleanup'],
       venmo: '',
-      hourlyRate: 40
+      hourlyRate: 25
     }
   ]
 };
@@ -312,10 +336,701 @@ function workerRadius(w) {
   }
   return Number(CONFIG.serviceArea.radiusMiles) || 5;
 }
+/* HireNearby v2: yard estimate, multi-helper, month calendar. */
+function coveredZips() {
+  return (CONFIG.coveredZips && CONFIG.coveredZips.length) ? CONFIG.coveredZips.map(String) : ['64116', '64150'];
+}
+function hasRealHome(w) {
+  return !!(w && w.home && Number.isFinite(w.home.lat) && Number.isFinite(w.home.lng));
+}
+function selectedWorkerIds(draft) {
+  const d = draft || state.draft;
+  const ids = (d.workerIds || []).filter(id => workerById(id));
+  if (ids.length) return uniqueIds(ids);
+  return d.workerId && workerById(d.workerId) ? [d.workerId] : [];
+}
+function uniqueIds(ids) {
+  const seen = {};
+  return ids.filter(id => { if (seen[id]) return false; seen[id] = 1; return true; });
+}
+function helperCount(draft) { return selectedWorkerIds(draft).length; }
+function selectedWorkers(draft) { return selectedWorkerIds(draft).map(workerById).filter(Boolean); }
+function setSelectedWorkers(ids) {
+  const clean = uniqueIds((ids || []).filter(id => workerById(id)));
+  state.draft.workerIds = clean;
+  state.draft.workerId = clean[0] || '';
+  if (state.draft.startMs && !slotStillOk()) clearSlot();
+  applySuggestedPrice(false);
+  saveDraft();
+}
+function toggleWorker(id) {
+  if (!workerById(id)) return;
+  const ids = selectedWorkerIds();
+  setSelectedWorkers(ids.includes(id) ? ids.filter(x => x !== id) : ids.concat([id]));
+}
+function selectAllCoveringWorkers() {
+  const list = coveringWorkers(state.draft.location).filter(w => w.covers).map(w => w.id);
+  setSelectedWorkers(list);
+}
+function helperRateSum(draft) {
+  const ws = selectedWorkers(draft);
+  if (!ws.length) return Number(CONFIG.defaultHourlyRate) || 25;
+  return ws.reduce((s, w) => s + workerRate(w), 0);
+}
+function requestWorkerIds(req) {
+  if (!req) return [];
+  if (req.workerIds && req.workerIds.length) return req.workerIds.slice();
+  return req.workerId ? [req.workerId] : [];
+}
+function requestWorkerLabel(req) {
+  if (!req) return 'Helper';
+  if (req.workerNames && req.workerNames.length) return req.workerNames.join(', ');
+  const names = requestWorkerIds(req).map(id => (workerById(id) || {}).name || id).filter(Boolean);
+  return names.length ? names.join(', ') : (req.workerName || 'Helper');
+}
+function listAnd(names) {
+  if (!names || !names.length) return '';
+  if (names.length === 1) return names[0];
+  if (names.length === 2) return names[0] + ' and ' + names[1];
+  return names.slice(0, -1).join(', ') + ', and ' + names[names.length - 1];
+}
+function helperDistanceLabel(w, loc) {
+  if (!loc) return 'Set your place first.';
+  if (!w.covers) return 'Outside their usual area';
+  if (hasRealHome(w)) {
+    const m = milesBetween(w.home, loc);
+    return fmtMiles(m) + ' away';
+  }
+  return 'Serves your area';
+}
+function m2ToSqFt(m2) { return m2 * 10.76391041671; }
+function ringAreaM2(ring) {
+  if (!ring || ring.length < 3) return 0;
+  const R = 6378137;
+  const closed = ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1];
+  const pts = closed ? ring : ring.concat([ring[0]]);
+  let a = 0;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const lng1 = pts[i][0], lat1 = pts[i][1], lng2 = pts[i + 1][0], lat2 = pts[i + 1][1];
+    a += (lng2 - lng1) * Math.PI / 180 * (2 + Math.sin(lat1 * Math.PI / 180) + Math.sin(lat2 * Math.PI / 180));
+  }
+  return Math.abs(a * R * R / 2);
+}
+function polyAreaM2(geom) {
+  let t = 0;
+  ringsOf(geom).forEach(poly => {
+    if (!poly.length) return;
+    t += ringAreaM2(poly[0]);
+    for (let i = 1; i < poly.length; i++) t -= ringAreaM2(poly[i]);
+  });
+  return Math.max(0, t);
+}
+function sqFtLabel(n) {
+  const v = Math.round(Number(n) || 0);
+  return v.toLocaleString('en-US') + ' sq ft';
+}
+function centroidLngLat(geom) {
+  let sx = 0, sy = 0, n = 0;
+  ringsOf(geom).forEach(poly => (poly[0] || []).forEach(([x, y], i, arr) => {
+    if (i === arr.length - 1 && x === arr[0][0] && y === arr[0][1]) return;
+    sx += x; sy += y; n++;
+  }));
+  return n ? { lng: sx / n, lat: sy / n } : null;
+}
+function makeProject(originLng, originLat) {
+  const k = 6378137 * Math.cos(originLat * Math.PI / 180) * Math.PI / 180;
+  const ky = 6378137 * Math.PI / 180;
+  return {
+    to(lng, lat) { return [(lng - originLng) * k, (lat - originLat) * ky]; },
+    from(x, y) { return [originLng + x / k, originLat + y / ky]; }
+  };
+}
+function clipRingHalf(ring, inside, intersect) {
+  if (!ring || ring.length < 3) return [];
+  const pts = ring.slice();
+  if (pts[0][0] !== pts[pts.length - 1][0] || pts[0][1] !== pts[pts.length - 1][1]) pts.push(pts[0].slice());
+  const out = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1];
+    const ina = inside(a), inb = inside(b);
+    if (ina && inb) out.push(b);
+    else if (ina && !inb) out.push(intersect(a, b));
+    else if (!ina && inb) { out.push(intersect(a, b)); out.push(b); }
+  }
+  if (!out.length) return [];
+  if (out[0][0] !== out[out.length - 1][0] || out[0][1] !== out[out.length - 1][1]) out.push(out[0].slice());
+  return out.length >= 4 ? out : [];
+}
+function clipRingByFn(ring, pred, proj) {
+  // pred(x', y') in front-aligned frame; ring is lng/lat. We clip in projected XY then convert.
+  // Two-stage generic: not used; see clipWedge.
+  return ring;
+}
+function lineIntersectPred(a, b, predA, predB, score) {
+  const sa = score(a), sb = score(b);
+  const t = sa / ((sa - sb) || 1e-12);
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+}
+function clipWedge(ring, proj, rot, test) {
+  // test(xr, yr) in rotated frame. Clip with a linear predicate by converting the ring to XY, then back.
+  const xy = ring.map(([lng, lat]) => {
+    const p = proj.to(lng, lat);
+    const r = rot.fwd(p[0], p[1]);
+    return r;
+  });
+  const inside = (pt) => test(pt[0], pt[1]) >= -1e-9;
+  const score = (pt) => test(pt[0], pt[1]);
+  const intersect = (a, b) => lineIntersectPred(a, b, inside(a), inside(b), score);
+  // A wedge may be the intersection of two half-planes. test() must be a single linear half-plane here.
+  const clipped = clipRingHalf(xy, inside, intersect);
+  return clipped.map(pt => proj.from(...rot.inv(pt[0], pt[1])));
+}
+function clipTwoPlanes(ring, proj, rot, testA, testB) {
+  let r = clipWedge(ring, proj, rot, testA);
+  if (!r.length) return [];
+  return clipWedge(r, proj, rot, testB);
+}
+function shortestUsefulEdgeMid(ring, proj) {
+  let best = null, bestL = Infinity, fallback = null, fallL = Infinity;
+  const pts = ring;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = proj.to(pts[i][0], pts[i][1]);
+    const b = proj.to(pts[i + 1][0], pts[i + 1][1]);
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    const L = Math.hypot(dx, dy);
+    const mid = [(pts[i][0] + pts[i + 1][0]) / 2, (pts[i][1] + pts[i + 1][1]) / 2];
+    if (L < fallL && L > 1) { fallL = L; fallback = mid; }
+    if (L >= 18 && L < bestL) { bestL = L; best = mid; }
+  }
+  return best || fallback;
+}
+function makeRot(fx, fy) {
+  const L = Math.hypot(fx, fy) || 1;
+  const ux = fx / L, uy = fy / L;
+  // y' = forward, x' = right = (uy, -ux)? wait right = (uy, -ux) from (ux,uy)=(0,1) -> (1,0). right=(uy, -ux).
+  const rx = uy, ry = -ux;
+  return {
+    fwd(x, y) { return [x * rx + y * ry, x * ux + y * uy]; },
+    inv(xr, yr) { return [xr * rx + yr * ux, xr * ry + yr * uy]; }
+  };
+}
+function emptyYardParts() {
+  return {
+    front: { on: false, pct: 100, sqFt: 0, ring: null },
+    back: { on: false, pct: 100, sqFt: 0, ring: null },
+    left: { on: false, pct: 100, sqFt: 0, ring: null },
+    right: { on: false, pct: 100, sqFt: 0, ring: null }
+  };
+}
+function measureHouseYard(house) {
+  const out = {
+    parcelSqFt: 0, buildingSqFt: 0, yardSqFt: 0, parts: emptyYardParts(),
+    hasBuilding: false, parcelId: house && house.parcelId
+  };
+  if (!house || !house.parcelId || !briarcliffData) return out;
+  const parcel = (briarcliffData.parcels.features || []).find(f => String(f.properties.i) === String(house.parcelId));
+  if (!parcel) return out;
+  const bIds = parcel.properties.b || [];
+  const bFeats = (briarcliffData.buildings.features || []).filter(f => bIds.includes(f.id));
+  out.parcelSqFt = m2ToSqFt(polyAreaM2(parcel.geometry));
+  out.buildingSqFt = bFeats.reduce((s, f) => s + m2ToSqFt(polyAreaM2(f.geometry)), 0);
+  out.hasBuilding = bFeats.length > 0;
+  out.yardSqFt = Math.max(0, out.parcelSqFt - out.buildingSqFt);
+  const bCent = bFeats.length ? (centroidLngLat(bFeats[0].geometry) || {}) : {};
+  const origin = (Number.isFinite(bCent.lng) ? bCent : (parcel.properties.c ? { lng: parcel.properties.c[0], lat: parcel.properties.c[1] } : centroidLngLat(parcel.geometry)));
+  if (!origin || !Number.isFinite(origin.lng)) return out;
+  const proj = makeProject(origin.lng, origin.lat);
+  const num = (briarcliffData.numbers.features || []).find(f => String(f.properties.i) === String(house.parcelId));
+  let fx, fy;
+  if (num) {
+    const xy = proj.to(num.geometry.coordinates[0], num.geometry.coordinates[1]);
+    fx = xy[0]; fy = xy[1];
+  } else {
+    const mid = shortestUsefulEdgeMid(parcel.geometry.coordinates[0], proj);
+    if (mid) { const xy = proj.to(mid[0], mid[1]); fx = xy[0]; fy = xy[1]; }
+    else { fx = 0; fy = 1; }
+  }
+  const rot = makeRot(fx, fy);
+  const tests = {
+    front: [(xr, yr) => yr - xr, (xr, yr) => yr + xr],
+    back:  [(xr, yr) => -yr - xr, (xr, yr) => -yr + xr],
+    right: [(xr, yr) => xr - yr, (xr, yr) => xr + yr],
+    left:  [(xr, yr) => -xr - yr, (xr, yr) => -xr + yr]
+  };
+  const outer = parcel.geometry.coordinates[0];
+  ['front', 'back', 'left', 'right'].forEach(key => {
+    const ring = clipTwoPlanes(outer, proj, rot, tests[key][0], tests[key][1]);
+    let area = m2ToSqFt(ringAreaM2(ring));
+    bFeats.forEach(bf => {
+      ringsOf(bf.geometry).forEach(poly => {
+        const br = clipTwoPlanes(poly[0], proj, rot, tests[key][0], tests[key][1]);
+        area -= m2ToSqFt(ringAreaM2(br));
+      });
+    });
+    area = Math.max(0, area);
+    out.parts[key].sqFt = area;
+    out.parts[key].ring = ring.length >= 4 ? ring : null;
+  });
+  // Nudge so the four parts sum to yardSqFt (rounding / shared edges).
+  const sum = ['front', 'back', 'left', 'right'].reduce((s, k) => s + out.parts[k].sqFt, 0);
+  if (sum > 0 && out.yardSqFt > 0) {
+    const k = out.yardSqFt / sum;
+    ['front', 'back', 'left', 'right'].forEach(key => { out.parts[key].sqFt = out.parts[key].sqFt * k; });
+  }
+  return out;
+}
+function ensureYardDraft() {
+  const d = state.draft;
+  if (!d.yard) d.yard = { parts: {}, drawn: null, drawing: [] };
+  if (!d.yard.parts) d.yard.parts = {};
+  ['front', 'back', 'left', 'right'].forEach(k => {
+    if (!d.yard.parts[k]) d.yard.parts[k] = { on: false, pct: 100 };
+    if (d.yard.parts[k].pct == null) d.yard.parts[k].pct = 100;
+  });
+  return d.yard;
+}
+function currentYardMeasure() {
+  return state.draft.house ? measureHouseYard(state.draft.house) : null;
+}
+function drawnSqFt(draft) {
+  const ring = (draft || state.draft).yard && (draft || state.draft).yard.drawn;
+  if (!ring || ring.length < 4) return 0;
+  return m2ToSqFt(ringAreaM2(ring));
+}
+function workSqFt(draft) {
+  const d = draft || state.draft;
+  const meas = d.house ? measureHouseYard(d.house) : null;
+  const y = d.yard || {};
+  let sf = 0;
+  if (meas) {
+    ['front', 'back', 'left', 'right'].forEach(k => {
+      const sel = (y.parts && y.parts[k]) || {};
+      if (sel.on) sf += meas.parts[k].sqFt * (Math.max(0, Math.min(100, Number(sel.pct) || 0)) / 100);
+    });
+  }
+  sf += drawnSqFt(d);
+  return Math.max(0, sf);
+}
+function jobPace(id) {
+  const j = jobTypeById(id) || {};
+  const lo = Number(j.sqftPerHourMin) || 800;
+  const hi = Number(j.sqftPerHourMax) || 1800;
+  return { min: Math.min(lo, hi), max: Math.max(lo, hi) };
+}
+function roundHalf(n) {
+  return Math.round(n * 2) / 2;
+}
+function yardEstimate(draft) {
+  const d = draft || state.draft;
+  const meas = d.house ? measureHouseYard(d.house) : null;
+  const work = workSqFt(d);
+  const helpers = Math.max(1, helperCount(d));
+  const rateEach = (Number(CONFIG.defaultHourlyRate) || 25);
+  const rateSum = helperCount(d) ? helperRateSum(d) : rateEach;
+  const jobs = (d.jobTypes || []).map(jobTypeById).filter(Boolean);
+  const lines = [];
+  let hoursMin = 0, hoursMax = 0;
+  jobs.forEach(j => {
+    const pace = jobPace(j.id);
+    if (work <= 0) return;
+    const hi = work / pace.max;
+    const lo = work / pace.min;
+    lines.push({ id: j.id, label: j.label, hoursMin: hi, hoursMax: lo });
+    hoursMin += hi;
+    hoursMax += lo;
+  });
+  if (work > 0 && jobs.length) {
+    hoursMin = Math.max(0.5, roundHalf(hoursMin));
+    hoursMax = Math.max(hoursMin, roundHalf(hoursMax));
+  } else {
+    hoursMin = 0;
+    hoursMax = 0;
+  }
+  const hoursMid = hoursMax ? roundHalf((hoursMin + hoursMax) / 2) : 0;
+  const priceMin = Math.round(hoursMin * rateSum * 100) / 100;
+  const priceMax = Math.round(hoursMax * rateSum * 100) / 100;
+  const priceMid = Math.round(hoursMid * rateSum * 100) / 100;
+  return {
+    meas, work, helpers, rateEach, rateSum, lines,
+    hoursMin, hoursMax, hoursMid, priceMin, priceMax, priceMid
+  };
+}
 function suggestedPrice(ids) {
-  const list = (ids || []).map(jobTypeById).filter(Boolean);
-  const sum = list.reduce((acc, j) => acc + (Number(j.suggestedPrice) || 0), 0);
-  return sum > 0 ? sum : 0;
+  const est = yardEstimate();
+  return est && est.priceMid > 0 ? est.priceMid : 0;
+}
+function setYardPart(key, on, pct) {
+  const y = ensureYardDraft();
+  if (!y.parts[key]) y.parts[key] = { on: false, pct: 100 };
+  if (on != null) y.parts[key].on = !!on;
+  if (pct != null) y.parts[key].pct = clamp(Number(pct) || 0, 0, 100);
+  if (y.parts[key].on && y.parts[key].pct <= 0) y.parts[key].pct = 100;
+  applySuggestedPrice(false);
+  saveDraft();
+  updateYardOverlay();
+}
+function setWholeYard() {
+  ensureYardDraft();
+  ['front', 'back', 'left', 'right'].forEach(k => setYardPart(k, true, 100));
+  render();
+}
+function clearYardSelection() {
+  ensureYardDraft();
+  ['front', 'back', 'left', 'right'].forEach(k => { state.draft.yard.parts[k].on = false; });
+  state.draft.yard.drawn = null;
+  state.draft.yard.drawing = [];
+  state.drawMode = false;
+  applySuggestedPrice(false);
+  saveDraft();
+  updateYardOverlay();
+  render();
+}
+function startDrawArea() {
+  state.drawMode = true;
+  ensureYardDraft();
+  state.draft.yard.drawing = [];
+  state.formErr = '';
+  render();
+}
+function addDrawVertex(lng, lat) {
+  const y = ensureYardDraft();
+  if (!y.drawing) y.drawing = [];
+  y.drawing.push([lng, lat]);
+  saveDraft();
+  updateYardOverlay();
+  render();
+}
+function closeDrawnArea() {
+  const y = ensureYardDraft();
+  const pts = y.drawing || [];
+  if (pts.length < 3) { state.formErr = 'Draw at least three points, then close the shape.'; render(); return; }
+  const ring = pts.concat([pts[0]]);
+  y.drawn = ring;
+  y.drawing = [];
+  state.drawMode = false;
+  applySuggestedPrice(false);
+  saveDraft();
+  updateYardOverlay();
+  render();
+}
+function cancelDrawArea() {
+  const y = ensureYardDraft();
+  y.drawing = [];
+  state.drawMode = false;
+  saveDraft();
+  updateYardOverlay();
+  render();
+}
+function clearDrawnArea() {
+  const y = ensureYardDraft();
+  y.drawn = null;
+  y.drawing = [];
+  state.drawMode = false;
+  applySuggestedPrice(false);
+  saveDraft();
+  updateYardOverlay();
+  render();
+}
+function setCustomerBase(mode) {
+  state.mapBase = mode === 'satellite' ? 'satellite' : 'streets';
+  const map = customerMap;
+  if (!map || !map.getLayer) return;
+  if (map.getLayer('esri-imagery')) {
+    map.setLayoutProperty('esri-imagery', 'visibility', state.mapBase === 'satellite' ? 'visible' : 'none');
+  }
+  const hide = ['residential', 'landcover-grass', 'landcover-wood', 'landuse-green', 'park', 'building-bg'];
+  hide.forEach(id => {
+    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', state.mapBase === 'satellite' ? 'none' : 'visible');
+  });
+  if (map.getLayer('hn-lot-fill')) {
+    map.setPaintProperty('hn-lot-fill', 'fill-opacity', state.mapBase === 'satellite'
+      ? 0.12
+      : ['interpolate', ['linear'], ['zoom'],
+        14, ['case', ['boolean', ['feature-state', 'selected'], false], 0.22, 0],
+        15.2, ['case', ['boolean', ['feature-state', 'selected'], false], 0.22, 0.6]]);
+  }
+}
+function ensureYardLayers(map) {
+  if (!map || !map.getSource) return;
+  if (!map.getSource('hn-yard-parts')) {
+    map.addSource('hn-yard-parts', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+    const before = map.getLayer('hn-house') ? 'hn-house' : (map.getLayer('hn-lot-line') || undefined);
+    map.addLayer({
+      id: 'hn-yard-fill', type: 'fill', source: 'hn-yard-parts',
+      paint: {
+        'fill-color': ['match', ['get', 'part'],
+          'front', '#1A7A6D',
+          'back', '#0F3D33',
+          'left', '#B8893E',
+          'right', '#8A6A2E',
+          'draw', '#F3EEE4',
+          '#1A7A6D'],
+        'fill-opacity': ['case', ['boolean', ['get', 'on'], false], 0.45, 0.12]
+      }
+    }, before);
+    map.addLayer({
+      id: 'hn-yard-line', type: 'line', source: 'hn-yard-parts',
+      paint: {
+        'line-color': ['case', ['boolean', ['get', 'on'], false], '#F3EEE4', '#0F3D33'],
+        'line-width': ['case', ['==', ['get', 'part'], 'draw'], 2.4, 1.2]
+      }
+    }, before);
+  }
+}
+function updateYardOverlay() {
+  const map = customerMap;
+  if (!map || !map.getSource) return;
+  ensureYardLayers(map);
+  if (!map.getSource('hn-yard-parts')) return;
+  const features = [];
+  const meas = currentYardMeasure();
+  const y = state.draft.yard || {};
+  if (meas) {
+    ['front', 'back', 'left', 'right'].forEach(k => {
+      const ring = meas.parts[k].ring;
+      if (!ring) return;
+      const on = !!(y.parts && y.parts[k] && y.parts[k].on);
+      features.push({
+        type: 'Feature',
+        properties: { part: k, on },
+        geometry: { type: 'Polygon', coordinates: [ring] }
+      });
+    });
+  }
+  if (y.drawn && y.drawn.length >= 4) {
+    features.push({
+      type: 'Feature',
+      properties: { part: 'draw', on: true },
+      geometry: { type: 'Polygon', coordinates: [y.drawn] }
+    });
+  }
+  if (y.drawing && y.drawing.length >= 2) {
+    features.push({
+      type: 'Feature',
+      properties: { part: 'sketch', on: true },
+      geometry: { type: 'LineString', coordinates: y.drawing }
+    });
+  }
+  map.getSource('hn-yard-parts').setData({ type: 'FeatureCollection', features });
+}
+function addImagerySource(map) {
+  if (!map.getSource('esri-world-imagery')) {
+    map.addSource('esri-world-imagery', {
+      type: 'raster',
+      tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
+      tileSize: 256,
+      maxzoom: 19,
+      attribution: 'Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community'
+    });
+  }
+  if (!map.getLayer('esri-imagery')) {
+    const before = map.getLayer('residential') ? 'residential' : (map.getLayer('hn-mask') || undefined);
+    map.addLayer({
+      id: 'esri-imagery', type: 'raster', source: 'esri-world-imagery',
+      layout: { visibility: 'none' },
+      paint: { 'raster-opacity': 1 }
+    }, before);
+  }
+}
+function renderYardPanel() {
+  const house = state.draft.house;
+  if (!house) return '';
+  const meas = measureHouseYard(house);
+  const y = ensureYardDraft();
+  const est = yardEstimate();
+  const labels = { front: 'Front yard', back: 'Back yard', left: 'Left side', right: 'Right side' };
+  const partRows = ['front', 'back', 'left', 'right'].map(k => {
+    const part = meas.parts[k];
+    const sel = y.parts[k] || { on: false, pct: 100 };
+    const sq = Math.round(part.sqFt);
+    return `<label class="flex flex-col gap-2 rounded-2xl border ${sel.on ? 'border-forest bg-mist/50' : 'border-forest/10 bg-paper'} p-3 sm:p-4">
+      <span class="flex items-center gap-3">
+        <input type="checkbox" data-action="yard-part" data-part="${k}" ${sel.on ? 'checked' : ''} class="h-4 w-4 rounded border-forest/30" />
+        <span class="font-semibold flex-1">${labels[k]}</span>
+        <span class="text-sm text-forest/70 tabular-nums">${sqFtLabel(sq)}</span>
+      </span>
+      ${sel.on ? `<label class="text-xs text-forest/70">How much of this area? <strong>${Math.round(sel.pct)}%</strong>
+        <input type="range" min="10" max="100" step="10" value="${esc(String(sel.pct))}" data-action="yard-pct" data-part="${k}" class="w-full mt-1 accent-[#0F3D33]" />
+      </label>` : ''}
+    </label>`;
+  }).join('');
+  const drawn = drawnSqFt(state.draft);
+  const helpers = helperCount() || 1;
+  let estimateHtml = '';
+  if (est.work >= 1 && est.hoursMid) {
+    const jobBits = est.lines.map(l => esc(l.label) + ' about ' + l.hoursMin.toFixed(1).replace(/\.0$/, '') + '–' + l.hoursMax.toFixed(1).replace(/\.0$/, '') + ' hours').join('; ');
+    estimateHtml = `<div class="mt-4 rounded-2xl bg-mist/70 border border-forest/10 p-4">
+      <p class="text-[11px] uppercase tracking-[0.14em] font-semibold text-teal">Estimate</p>
+      <p class="mt-1 font-semibold">${sqFtLabel(est.work)} to be done</p>
+      <p class="text-sm text-forest/70 mt-1">About ${est.hoursMin === est.hoursMax ? est.hoursMid + (est.hoursMid === 1 ? ' hour' : ' hours') : (est.hoursMin + '–' + est.hoursMax + ' hours')} per person${jobBits ? ' · ' + jobBits : ''}.</p>
+      <p class="text-sm mt-1">${helpers === 1 ? money(est.priceMin) + (est.priceMax !== est.priceMin ? '–' + money(est.priceMax) : '') + ' at ' + moneyShort(est.rateEach) + ' an hour.' : money(est.priceMin) + '–' + money(est.priceMax) + ' for ' + helpers + ' helpers at ' + moneyShort(est.rateEach) + ' an hour each.'}</p>
+      <p class="text-xs text-forest/60 mt-2">This is an estimate from the lot size and the job type. The boss can set the final price after they see the work.</p>
+      ${est.hoursMid > 8 ? `<p class="text-xs sm:text-sm bg-amber-50 text-amber-950 rounded-xl px-3 py-2 mt-3">This looks like more than one visit (about ${est.hoursMin}–${est.hoursMax} hours). You can draw just the driveway or the part they should do first. We will hold up to 8 hours on the first visit.</p>` : ''}
+    </div>`;
+  } else {
+    estimateHtml = `<p class="mt-3 text-sm text-forest/70">Pick the parts of the yard they should do, or draw the area on the map, to get a time and price estimate at ${moneyShort(Number(CONFIG.defaultHourlyRate) || 25)} an hour.</p>`;
+  }
+  return `<div class="mt-4 rounded-3xl border border-forest/10 bg-paper shadow-card p-4 sm:p-5">
+    <h2 class="font-display text-2xl">How much of the yard?</h2>
+    <p class="text-sm text-forest/70 mt-1">The lot is about ${sqFtLabel(meas.parcelSqFt)}. ${meas.hasBuilding ? 'The house footprint is about ' + sqFtLabel(meas.buildingSqFt) + ', so the yard is about ' + sqFtLabel(meas.yardSqFt) + '.' : 'We could not find a house outline, so we are treating the whole lot as yard, about ' + sqFtLabel(meas.yardSqFt) + '.'} Front is the side toward the street.</p>
+    <div class="mt-3 flex flex-wrap gap-2">
+      <button type="button" class="px-3 py-1.5 rounded-full bg-forest text-cream text-sm font-semibold" data-action="yard-whole">Whole yard</button>
+      <button type="button" class="px-3 py-1.5 rounded-full border border-forest/15 text-sm font-semibold" data-action="yard-clear">Clear</button>
+    </div>
+    <div class="mt-3 grid sm:grid-cols-2 gap-2">${partRows}</div>
+    <div class="mt-4">
+      <p class="text-sm font-medium">Or draw the area on the satellite map</p>
+      <div class="mt-2 flex flex-wrap gap-2">
+        ${state.drawMode
+          ? `<button type="button" class="px-3 py-1.5 rounded-full bg-forest text-cream text-sm font-semibold" data-action="yard-close-draw">Close shape</button>
+             <button type="button" class="px-3 py-1.5 rounded-full border border-forest/15 text-sm font-semibold" data-action="yard-cancel-draw">Cancel drawing</button>
+             <p class="text-sm text-teal self-center">Tap the map to add points (${(y.drawing||[]).length} so far).</p>`
+          : `<button type="button" class="px-3 py-1.5 rounded-full border border-forest/15 text-sm font-semibold" data-action="yard-start-draw">Draw on the map</button>
+             ${y.drawn ? `<button type="button" class="px-3 py-1.5 rounded-full border border-forest/15 text-sm font-semibold" data-action="yard-clear-draw">Remove drawing (${sqFtLabel(drawn)})</button>` : ''}`}
+      </div>
+    </div>
+    ${estimateHtml}
+  </div>`;
+}
+function renderMapBaseToggle() {
+  const sat = state.mapBase === 'satellite';
+  return `<div class="absolute top-3 right-14 z-[6] flex rounded-full bg-paper/95 shadow-card overflow-hidden text-xs font-semibold">
+    <button type="button" class="px-3 py-1.5 ${sat ? 'text-forest/70' : 'bg-forest text-cream'}" data-action="map-base" data-base="streets">Map</button>
+    <button type="button" class="px-3 py-1.5 ${sat ? 'bg-forest text-cream' : 'text-forest/70'}" data-action="map-base" data-base="satellite">Satellite</button>
+  </div>`;
+}
+function calendarMonth() {
+  if (state.calMonth && state.calMonth.year && state.calMonth.month) return state.calMonth;
+  const sel = selectedDayParts();
+  if (sel) return { year: sel.year, month: sel.month };
+  const now = tzParts(Date.now());
+  return { year: now.year, month: now.month };
+}
+function setCalendarMonth(y, m) {
+  let year = y, month = m;
+  while (month < 1) { month += 12; year--; }
+  while (month > 12) { month -= 12; year++; }
+  const now = tzParts(Date.now());
+  const last = addDaysYmd(now.year, now.month, now.day, Number(CONFIG.bookAheadDays) || 180);
+  const startThis = year * 12 + month;
+  const startNow = now.year * 12 + now.month;
+  const startLast = last.year * 12 + last.month;
+  if (startThis < startNow) { year = now.year; month = now.month; }
+  if (startThis > startLast) { year = last.year; month = last.month; }
+  state.calMonth = { year, month };
+}
+function canBookYmd(y, m, d) {
+  const now = tzParts(Date.now());
+  const day = wallTimeMs(y, m, d, 12, 0);
+  const today = wallTimeMs(now.year, now.month, now.day, 12, 0);
+  if (day < today) return false;
+  const n = Number(CONFIG.bookAheadDays) || 180;
+  const last = addDaysYmd(now.year, now.month, now.day, n - 1);
+  const lastMs = wallTimeMs(last.year, last.month, last.day, 12, 0);
+  return day <= lastMs + 1;
+}
+function slotsForTeam(y, m, d, hoursNeeded) {
+  const ids = selectedWorkerIds();
+  if (!ids.length) return [];
+  const needed = hoursNeeded || neededHours();
+  const step = slotMinutes() / 60;
+  // Intersection of weekly windows
+  const dow = tzParts(wallTimeMs(y, m, d, 12, 0)).weekday;
+  let start = -Infinity, end = Infinity;
+  for (const id of ids) {
+    const win = workerWeek(id)[dow];
+    if (!win) return [];
+    start = Math.max(start, win.start);
+    end = Math.min(end, win.end);
+  }
+  if (!(end > start)) return [];
+  const out = [];
+  for (let h = start; h + needed <= end + 1e-9; h = Math.round((h + step) * 100) / 100) {
+    const startMs = wallTimeMs(y, m, d, h, 0);
+    const endH = h + needed;
+    const endYmd = endH >= 24 ? addDaysYmd(y, m, d, 1) : { year: y, month: m, day: d };
+    const endMs = wallTimeMs(endYmd.year, endYmd.month, endYmd.day, endH % 24, 0);
+    const past = startMs + 2 * 60 * 1000 < Date.now();
+    const taken = ids.some(id => isSlotTaken(id, startMs, endMs));
+    out.push({ startMs, endMs, startHour: h, past, taken, open: !past && !taken, label: formatSlot(startMs, endMs, false) });
+  }
+  return out;
+}
+function openTeamSlots(y, m, d, hoursNeeded) {
+  return slotsForTeam(y, m, d, hoursNeeded).filter(s => s.open);
+}
+function dayAvailability(y, m, d, hoursNeeded) {
+  if (!canBookYmd(y, m, d)) return 'past';
+  const all = slotsForTeam(y, m, d, hoursNeeded);
+  if (!all.length) return 'closed';
+  if (!all.some(s => s.open)) return 'full';
+  return 'open';
+}
+function renderMonthCalendar() {
+  const ids = selectedWorkerIds();
+  if (!ids.length) return `<p class="text-sm text-forest/70">Go back and choose who should come, then pick a time that is free for all of them.</p>`;
+  const need = neededHours();
+  const month = calendarMonth();
+  setCalendarMonth(month.year, month.month);
+  const cal = calendarMonth();
+  const sel = selectedDayParts();
+  const monthName = new Date(cal.year, cal.month - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  const firstDow = tzParts(wallTimeMs(cal.year, cal.month, 1, 12, 0)).weekday;
+  const dim = new Date(Date.UTC(cal.year, cal.month, 0)).getUTCDate();
+  const now = tzParts(Date.now());
+  const last = addDaysYmd(now.year, now.month, now.day, Number(CONFIG.bookAheadDays) || 180);
+  const canPrev = (cal.year > now.year) || (cal.year === now.year && cal.month > now.month);
+  const canNext = (cal.year < last.year) || (cal.year === last.year && cal.month < last.month);
+  const cells = [];
+  for (let i = 0; i < firstDow; i++) cells.push(`<div class="cal-cell cal-empty"></div>`);
+  for (let d = 1; d <= dim; d++) {
+    const status = dayAvailability(cal.year, cal.month, d, need);
+    const on = sel && sel.year === cal.year && sel.month === cal.month && sel.day === d;
+    const disabled = status === 'past' || status === 'closed';
+    const title = status === 'open' ? 'Times open' : status === 'full' ? 'All times booked' : status === 'closed' ? 'They do not work this day' : 'Past';
+    cells.push(`<button type="button" data-action="pick-day" data-y="${cal.year}" data-m="${cal.month}" data-d="${d}"
+      class="cal-cell ${on ? 'cal-on' : ''} cal-${status}" ${disabled && !on ? 'disabled' : ''} title="${title}" aria-label="${monthName} ${d}, ${title}">
+      <span class="cal-num">${d}</span>
+      ${status === 'open' ? '<span class="cal-dot" aria-hidden="true"></span>' : ''}
+      ${status === 'full' ? '<span class="cal-full">Full</span>' : ''}
+    </button>`);
+  }
+  const slots = sel ? openTeamSlots(sel.year, sel.month, sel.day, need) : [];
+  const all = sel ? slotsForTeam(sel.year, sel.month, sel.day, need) : [];
+  const names = listAnd(selectedWorkers().map(w => w.name));
+  const held = need > 1 ? ('We will hold ' + need + ' hours on ' + (ids.length > 1 ? 'each helper’s calendar' : 'their calendar') + '.') : 'Each opening is a one-hour arrival window.';
+  let body;
+  if (!sel) body = `<p class="text-sm text-forest/70">Pick a day with an open mark.</p>`;
+  else if (!canBookYmd(sel.year, sel.month, sel.day)) body = `<p class="text-sm text-forest/70">That day is outside the booking window.</p>`;
+  else if (!all.length) body = `<p class="text-sm text-forest/70">They do not work this day.</p>`;
+  else if (!slots.length) body = `<p class="text-sm text-forest/70">This day is full for the people you picked. Try another day.</p>`;
+  else body = `<div class="flex flex-wrap gap-2">
+    ${slots.map(s => {
+      const on = state.draft.startMs === s.startMs;
+      return `<button type="button" data-action="pick-slot" data-start="${s.startMs}" data-end="${s.endMs}"
+        class="px-3.5 py-2 rounded-full text-sm font-semibold border ${on ? 'bg-forest text-cream border-forest' : 'bg-paper border-forest/15 hover:bg-sand/60'}">${esc(s.label)}</button>`;
+    }).join('')}
+  </div>`;
+  return `<div>
+    <div class="flex items-center justify-between gap-3 mb-3">
+      <button type="button" class="h-10 w-10 rounded-full border border-forest/15 grid place-items-center disabled:opacity-30" data-action="cal-prev" ${canPrev ? '' : 'disabled'} aria-label="Previous month">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 6 9 12l6 6"/></svg>
+      </button>
+      <h3 class="font-display text-xl sm:text-2xl">${esc(monthName)}</h3>
+      <button type="button" class="h-10 w-10 rounded-full border border-forest/15 grid place-items-center disabled:opacity-30" data-action="cal-next" ${canNext ? '' : 'disabled'} aria-label="Next month">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m9 6 6 6-6 6"/></svg>
+      </button>
+    </div>
+    <div class="cal-weekdays">${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(n => `<div>${n}</div>`).join('')}</div>
+    <div class="cal-grid">${cells.join('')}</div>
+    <p class="text-xs text-forest/60 mt-3 flex flex-wrap gap-x-4 gap-y-1">
+      <span><span class="inline-block h-2 w-2 rounded-full bg-teal align-middle mr-1"></span>Open</span>
+      <span>Full = no times left for everyone you picked</span>
+    </p>
+    <p class="text-xs text-forest/60 mt-2">${esc(held)} Times are Kansas City (Central Time). Booking with ${esc(names)}.</p>
+    <div class="mt-3">${body}</div>
+    ${state.draft.startMs ? `<p class="mt-3 text-sm font-semibold text-forest">Selected: ${esc(state.draft.slotLabel || formatSlot(state.draft.startMs, state.draft.endMs, true))}</p>` : ''}
+  </div>`;
 }
 function milesBetween(a, b) {
   if (!a || !b || !Number.isFinite(a.lat) || !Number.isFinite(b.lat)) return Infinity;
@@ -459,6 +1174,7 @@ function emptyDraft() {
     zipInput: '',
     addressInput: '',
     workerId: '',
+    workerIds: [],
     price: '',
     tip: 0,
     tipPercent: 15,
@@ -475,7 +1191,8 @@ function emptyDraft() {
     email: '',
     phone: '',
     priceTouched: false,
-    house: null
+    house: null,
+    yard: { parts: {}, drawn: null, drawing: [] }
   };
 }
 function loadDraft() {
@@ -595,8 +1312,15 @@ function setLocation(loc, opts) {
   state.geoMsg = next.address;
   const keepWorker = opts && opts.keepWorker;
   if (!keepWorker) {
-    const w = workerById(state.draft.workerId);
-    if (w && milesBetween(workerCenter(w), next) > workerRadius(w)) state.draft.workerId = '';
+    const ids = selectedWorkerIds();
+    const nextIds = ids.filter(id => {
+      const w = workerById(id);
+      return w && milesBetween(workerCenter(w), next) <= workerRadius(w);
+    });
+    if (nextIds.join() !== ids.join()) {
+      state.draft.workerIds = nextIds;
+      state.draft.workerId = nextIds[0] || '';
+    }
   }
   saveDraft();
   updateCustomerPin(next, opts && opts.fly === false ? false : true);
@@ -876,6 +1600,7 @@ function roadLabelLayers() {
 function addBriarcliffLayers(map, d, opts) {
   const C = MAP_STYLE_COLORS;
   if (map.getSource('hn-parcels')) return;
+  addImagerySource(map);
   map.addSource('hn-mask', { type: 'geojson', data: worldMinus(d.coverage.geometry) });
   map.addSource('hn-areas', { type: 'geojson', data: d.areas });
   map.addSource('hn-area-labels', { type: 'geojson', data: d.areaLabels });
@@ -924,6 +1649,7 @@ function addBriarcliffLayers(map, d, opts) {
       'text-size': ['interpolate', ['linear'], ['zoom'], 11, 10, 14, 13], 'text-letter-spacing': 0.14, 'text-max-width': 9, 'text-allow-overlap': true, 'text-ignore-placement': true },
     paint: { 'text-color': C.outline, 'text-halo-color': '#FFFFFF', 'text-halo-width': 2,
       'text-opacity': ['interpolate', ['linear'], ['zoom'], 14.8, 1, 15.6, 0] } });
+  ensureYardLayers(map);
   if (opts && opts.jobs) {
     map.addSource('hn-jobs', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
     map.addLayer({ id: 'hn-job-ring', type: 'circle', source: 'hn-jobs', filter: ['==', ['get', 'sel'], 1],
@@ -993,13 +1719,22 @@ function resizeMap(map) { if (map) { try { map.resize(); } catch (e) {} } }
 function initCustomerMap() {
   if (typeof maplibregl === 'undefined') return;
   ensureCustomerMapEl();
-  if (customerMap) { resizeMap(customerMap); return; }
+  if (customerMap) {
+    resizeMap(customerMap);
+    if (state.mapBase === 'satellite') setCustomerBase('satellite');
+    updateYardOverlay();
+    return;
+  }
   customerMap = makeMap('customerMap', {
     onReady: (map) => {
+      addImagerySource(map);
+      ensureYardLayers(map);
+      if (state.mapBase === 'satellite') setCustomerBase('satellite');
       if (state.draft.location) {
         updateCustomerPin(state.draft.location, false);
         highlightCustomerParcel(parcelAt(state.draft.location.lng, state.draft.location.lat));
         map.jumpTo({ center: [state.draft.location.lng, state.draft.location.lat], zoom: Math.max(map.getZoom(), 16.5) });
+        updateYardOverlay();
       } else {
         fitBriarcliff(map, false);
       }
@@ -1013,10 +1748,12 @@ function initCustomerMap() {
 }
 
 function onCustomerMapTap(lng, lat) {
+  if (state.drawMode) { addDrawVertex(lng, lat); return; }
   const f = parcelAt(lng, lat);
   if (f) { selectHouse(f, { from: 'tap', tapLng: lng, tapLat: lat }); return; }
   highlightCustomerParcel(null);
   state.draft.house = null;
+  state.draft.yard = { parts: {}, drawn: null, drawing: [] };
   onPinChosen(lat, lng, { from: 'map' });
 }
 
@@ -1034,9 +1771,19 @@ function selectHouse(f, meta) {
     customerMap.easeTo({ center: [lng, lat], zoom: z < 16.5 ? 17.5 : z, duration: 550 });
   }
   if (address) {
-    setLocation({ lat, lng, address, zip: p.z || '', parcelId: p.i, area: p.n || '' }, { fly: false });
+    setLocation({ lat, lng, address, zip: p.z || '', parcelId: p.i, area: p.n || '' }, { fly: false, keepHouse: true });
     state.geoMsg = '';
     state.geoBusy = '';
+    if (meta.from === 'tap' || meta.from === 'search') {
+      state.mapBase = 'satellite';
+      state.draft.yard = { parts: {}, drawn: null, drawing: [] };
+      if (customerMap) {
+        setCustomerBase('satellite');
+        const b = f._bbox || geomBBox(f.geometry);
+        if (b) customerMap.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 48, maxZoom: 19, duration: 700 });
+        updateYardOverlay();
+      }
+    }
     render();
   } else {
     onPinChosen(lat, lng, { from: meta.from === 'drag' ? 'drag' : 'house', keepHouse: true, fly: false });
@@ -1089,11 +1836,16 @@ function updateCustomerPin(loc, fly) {
 
 async function onPinChosen(lat, lng, meta) {
   meta = meta || {};
+  if (!meta.keepHouse) {
+    state.draft.house = null;
+    state.draft.yard = { parts: {}, drawn: null, drawing: [] };
+    highlightCustomerParcel(null);
+  }
   const prev = state.draft.location || {};
   setLocation({ lat, lng, address: lat.toFixed(5) + ', ' + lng.toFixed(5), zip: prev.zip || '',
     parcelId: meta.keepHouse && state.draft.house ? state.draft.house.parcelId : '',
     area: meta.keepHouse && state.draft.house ? state.draft.house.area : '' },
-    { fly: meta.fly === false || meta.from === 'drag' ? false : true });
+    { fly: meta.fly === false || meta.from === 'drag' ? false : true, clearHouse: !meta.keepHouse });
   state.geoBusy = 'Looking up that address…';
   render();
   try {
@@ -1475,7 +2227,9 @@ function payTypeLabel(req) {
   if (req.payType === 'hour') {
     const hrs = (req.hoursFinal != null && req.hoursFinal !== '') ? req.hoursFinal : req.hours;
     const rate = Number(req.rate) || 0;
-    return 'By the hour · ' + moneyShort(rate) + ' × ' + hrs + (Number(hrs) === 1 ? ' hour' : ' hours');
+    const n = Number(req.helperCount) || (req.workerIds && req.workerIds.length) || 1;
+    const people = n > 1 ? (' × ' + n + ' helpers') : '';
+    return 'By the hour · ' + moneyShort(rate) + ' × ' + hrs + (Number(hrs) === 1 ? ' hour' : ' hours') + people;
   }
   return 'By the job';
 }
@@ -1530,14 +2284,18 @@ function hoursSummary(workerId) {
   return bits.join(', ') || 'Hours not set';
 }
 
+function maxHoldHours() { return 8; }
 function neededHours(draft) {
   const d = draft || state.draft;
+  let raw;
   if (d.payType === 'hour') {
     const h = Number(d.hours);
-    const raw = Number.isFinite(h) && h > 0 ? h : (Number(CONFIG.defaultHours) || 2);
-    return Math.max(1, Math.ceil(raw - 1e-9));
+    raw = Number.isFinite(h) && h > 0 ? h : (Number(CONFIG.defaultHours) || 2);
+  } else {
+    const est = yardEstimate(d);
+    raw = (est && est.hoursMid) ? est.hoursMid : 1;
   }
-  return 1;
+  return Math.max(1, Math.min(maxHoldHours(), Math.ceil(raw - 1e-9)));
 }
 
 function busySlotId(workerId, startMs) { return String(workerId) + '_' + String(startMs); }
@@ -1589,11 +2347,11 @@ function openSlotsForDay(workerId, y, m, d, hoursNeeded) {
 
 function slotStillOk(draft) {
   const d = draft || state.draft;
-  if (!d.startMs || !d.endMs || !d.workerId) return false;
+  if (!d.startMs || !d.endMs || !selectedWorkerIds(d).length) return false;
   if (d.startMs + 2 * 60 * 1000 < Date.now()) return false;
-  if (isSlotTaken(d.workerId, d.startMs, d.endMs)) return false;
+  if (selectedWorkerIds(d).some(id => isSlotTaken(id, d.startMs, d.endMs))) return false;
   const p = tzParts(d.startMs);
-  const list = slotsForDay(d.workerId, p.year, p.month, p.day, neededHours(d));
+  const list = slotsForTeam(p.year, p.month, p.day, neededHours(d));
   return list.some(s => s.open && s.startMs === d.startMs && s.endMs === d.endMs);
 }
 
@@ -1620,11 +2378,14 @@ function selectedDayParts() {
     return { year: p.year, month: p.month, day: p.day, weekday: p.weekday };
   }
   if (state.pickedDay) return state.pickedDay;
-  const days = bookDays();
-  const w = state.draft.workerId;
+  const now = tzParts(Date.now());
+  const n = Number(CONFIG.bookAheadDays) || 180;
   const need = neededHours();
-  const first = days.find(d => openSlotsForDay(w, d.year, d.month, d.day, need).length);
-  return first || days[0];
+  for (let i = 0; i < n; i++) {
+    const ymd = addDaysYmd(now.year, now.month, now.day, i);
+    if (openTeamSlots(ymd.year, ymd.month, ymd.day, need).length) return ymd;
+  }
+  return { year: now.year, month: now.month, day: now.day, weekday: now.weekday };
 }
 
 function setPayType(type) {
@@ -1644,13 +2405,18 @@ function setPayType(type) {
 function syncHourPrice() {
   const d = state.draft;
   if (d.payType !== 'hour') return;
-  const w = workerById(d.workerId);
-  d.rate = workerRate(w);
+  const rateEach = Number(CONFIG.defaultHourlyRate) || 25;
+  d.rate = helperCount(d) ? (helperRateSum(d) / helperCount(d)) : rateEach;
   let hours = Number(d.hours);
-  if (!Number.isFinite(hours) || hours <= 0) hours = Number(CONFIG.defaultHours) || 2;
+  if (!Number.isFinite(hours) || hours <= 0) {
+    const est = yardEstimate(d);
+    hours = est.hoursMid || Number(CONFIG.defaultHours) || 2;
+    hours = Math.min(hours, maxHoldHours());
+  }
   hours = clamp(Math.round(hours * 2) / 2, 0.5, 12);
   d.hours = hours;
-  d.price = String(Math.round(d.rate * hours * 100) / 100);
+  const n = Math.max(1, helperCount(d) || 1);
+  d.price = String(Math.round(d.rate * hours * n * 100) / 100);
   if (d.tipMode === 'percent') {
     d.tip = Math.round(Number(d.price) * (Number(d.tipPercent) || 0) / 100 * 100) / 100;
   }
@@ -1707,9 +2473,10 @@ function renderPricePanel() {
   const d = state.draft;
   const price = Number(d.price) || 0;
   const tip = Number(d.tip) || 0;
-  const w = workerById(d.workerId);
+  const names = listAnd(selectedWorkers().map(w => w.name)) || 'them';
+  const n = Math.max(1, helperCount() || 1);
   const line = d.payType === 'hour'
-    ? (moneyShort(d.rate || workerRate(w)) + ' × ' + d.hours + ((Number(d.hours) === 1) ? ' hour' : ' hours'))
+    ? (moneyShort(d.rate) + ' × ' + d.hours + ((Number(d.hours) === 1) ? ' hour' : ' hours') + (n > 1 ? (' × ' + n + ' helpers') : ''))
     : 'Job price';
   return `<div class="mt-5 rounded-3xl bg-mist/70 border border-forest/10 p-4 sm:p-5">
     <div class="flex items-center justify-between text-sm"><span class="text-forest/70">${esc(line)}</span><span class="tabular-nums font-medium">${money(price)}</span></div>
@@ -1718,36 +2485,44 @@ function renderPricePanel() {
       <span class="font-display text-xl">Total</span>
       <span class="font-display text-3xl tabular-nums" data-total-amount>${money(price + tip)}</span>
     </div>
-    <p class="text-xs text-forest/60 mt-2">You pay ${esc(w ? w.name : 'them')} in person when the work is done. This site never takes a card.</p>
+    <p class="text-xs text-forest/60 mt-2">You pay ${esc(names)} in person when the work is done. This site never takes a card.</p>
   </div>`;
 }
 
 function renderStep4() {
   const d = state.draft;
-  const w = workerById(d.workerId);
-  const sug = suggestedPrice(d.jobTypes);
-  const ven = w ? workerVenmo(w) : venmoHandle(CONFIG.defaultVenmo);
-  const rate = workerRate(w);
+  const people = selectedWorkers();
+  const names = listAnd(people.map(w => w.name));
+  const first = people[0];
+  const est = yardEstimate(d);
+  const sug = est.priceMid || 0;
+  const ven = first ? workerVenmo(first) : venmoHandle(CONFIG.defaultVenmo);
+  const rate = Number(CONFIG.defaultHourlyRate) || 25;
+  const nHelp = Math.max(1, helperCount() || 1);
   const tips = TIP_PERCENTS.map(p => `<button type="button" class="px-3 py-1.5 rounded-full text-sm font-medium ${d.tipMode==='percent' && Number(d.tipPercent)===p ? 'bg-forest text-cream' : 'bg-sand hover:bg-sand'}" data-action="tip-percent" data-p="${p}">${p === 0 ? 'No tip' : p + '%'}</button>`).join('');
   const hourBtns = HOUR_CHOICES.map(h => `<button type="button" class="px-3 py-1.5 rounded-full text-sm font-medium ${Number(d.hours)===h ? 'bg-forest text-cream' : 'bg-sand'}" data-action="pick-hours" data-h="${h}">${h === 1 ? '1 hour' : h + ' hours'}</button>`).join('');
+  const photos = people.map(w => photoEl(w, 'h-12 w-12')).join('');
+  const estLine = est.work >= 1 && est.hoursMid
+    ? ('About ' + (est.hoursMin === est.hoursMax ? (est.hoursMid + (est.hoursMid === 1 ? ' hour' : ' hours')) : (est.hoursMin + '–' + est.hoursMax + ' hours')) + ' for this yard, ' + moneyShort(rate) + ' an hour per helper' + (nHelp > 1 ? (', ' + money(est.priceMin) + '–' + money(est.priceMax) + ' for ' + nHelp + ' helpers') : (' · ' + money(est.priceMin) + (est.priceMax !== est.priceMin ? '–' + money(est.priceMax) : ''))) + '. The boss can set the final price.')
+    : ('Estimates are ' + moneyShort(rate) + ' an hour per helper. The boss can set the final price.');
   return `<section>
     <h1 class="font-display text-3xl">When should they come?</h1>
-    <p class="text-forest/70 mt-2">${w ? 'Pick an open time with ' + esc(w.name) + '. ' + esc(hoursSummary(w.id)) + '.' : 'Pick a person first, then choose a time.'}</p>
-    ${w ? `<div class="mt-5 flex items-center gap-3 bg-paper rounded-2xl p-3 shadow-card">${photoEl(w,'h-12 w-12')}<div><p class="font-semibold">${esc(w.name)}</p><p class="text-xs text-forest/60">${esc((d.jobTypes||[]).map(id => (jobTypeById(id)||{}).label).filter(Boolean).join(', '))}</p></div></div>` : ''}
+    <p class="text-forest/70 mt-2">${people.length ? 'Pick a day, then an open time with ' + esc(names) + '. A slot has to be free for every person you picked.' : 'Pick who should come, then choose a time.'}</p>
+    ${people.length ? `<div class="mt-5 flex items-center gap-3 bg-paper rounded-2xl p-3 shadow-card"><div class="flex -space-x-2">${photos}</div><div><p class="font-semibold">${esc(names)}</p><p class="text-xs text-forest/60">${esc((d.jobTypes||[]).map(id => (jobTypeById(id)||{}).label).filter(Boolean).join(', '))}${nHelp > 1 ? ' · ' + nHelp + ' helpers' : ''}</p></div></div>` : ''}
     <div class="mt-5 bg-paper rounded-3xl shadow-card border border-forest/10 p-4 sm:p-5">
-      ${w ? renderDayPicker(w.id) : '<p class="text-sm text-forest/70">Go back and choose a person so we can show their open times.</p>'}
+      ${people.length ? renderMonthCalendar() : '<p class="text-sm text-forest/70">Go back and choose who should come so we can show open times.</p>'}
     </div>
 
     <h2 class="font-display text-2xl mt-10">How do you want to pay?</h2>
-    <p class="text-forest/70 mt-1">Pay by the job for a flat price, or by the hour if you want to estimate the time.</p>
+    <p class="text-forest/70 mt-1">${esc(estLine)}</p>
     <div class="mt-4 grid sm:grid-cols-2 gap-3">
       <button type="button" class="text-left rounded-2xl border ${d.payType!=='hour'?'border-forest ring-2 ring-forest/20 bg-paper':'border-forest/15 bg-paper'} p-4" data-action="pay-type" data-type="job">
         <span class="font-semibold">By the job</span>
-        <span class="block text-sm text-forest/70 mt-1">A flat price for the whole job.${sug ? ' Suggested: ' + moneyShort(sug) + '.' : ''}</span>
+        <span class="block text-sm text-forest/70 mt-1">A flat price for the whole job.${sug ? ' Estimate: ' + moneyShort(est.priceMin) + (est.priceMax !== est.priceMin ? '–' + moneyShort(est.priceMax) : '') + '.' : ''}</span>
       </button>
       <button type="button" class="text-left rounded-2xl border ${d.payType==='hour'?'border-forest ring-2 ring-forest/20 bg-paper':'border-forest/15 bg-paper'} p-4" data-action="pay-type" data-type="hour">
         <span class="font-semibold">By the hour</span>
-        <span class="block text-sm text-forest/70 mt-1">${moneyShort(rate)} an hour × the hours you expect.</span>
+        <span class="block text-sm text-forest/70 mt-1">${moneyShort(rate)} an hour per helper × the hours you expect${nHelp > 1 ? ' × ' + nHelp + ' helpers' : ''}.</span>
       </button>
     </div>
 
@@ -1758,13 +2533,13 @@ function renderStep4() {
       <label class="block mt-3 text-sm text-forest/70">Or type a number (half hours are fine)
         <input name="hours" type="number" min="0.5" max="12" step="0.5" class="block mt-1 w-36 rounded-xl border border-forest/15 bg-paper px-3.5 py-2.5 text-lg" value="${esc(String(d.hours || ''))}" />
       </label>
-      <p class="text-sm text-forest/70 mt-2">${moneyShort(rate)} × ${esc(String(d.hours || 0))} hours = <strong>${money(Number(d.price) || 0)}</strong>. The rate is set for this person. The boss can fix the final hours when the job is done.</p>
+      <p class="text-sm text-forest/70 mt-2">${moneyShort(rate)} × ${esc(String(d.hours || 0))} hours${nHelp > 1 ? ' × ' + nHelp + ' helpers' : ''} = <strong>${money(Number(d.price) || 0)}</strong>. The boss can fix the final hours when the job is done.</p>
     </div>` : `
     <div class="mt-5">
       <label class="block text-sm font-medium">Job price (USD)
         <input name="price" type="number" min="1" max="5000" step="1" class="block mt-1 w-full sm:w-56 rounded-xl border border-forest/15 bg-paper px-3.5 py-2.5 text-lg" value="${esc(d.price)}" />
       </label>
-      ${sug ? `<p class="text-xs text-forest/60 mt-1">Suggested for your jobs: ${moneyShort(sug)}. You can change this.</p>` : `<p class="text-xs text-forest/60 mt-1">Type the amount you agree to pay for the job.</p>`}
+      ${sug ? `<p class="text-xs text-forest/60 mt-1">Estimate for this yard and job: ${moneyShort(est.priceMin)}${est.priceMax !== est.priceMin ? '–' + moneyShort(est.priceMax) : ''}. You can change this. The boss sets the final amount.</p>` : `<p class="text-xs text-forest/60 mt-1">Type the amount you agree to pay for the job. The boss can set the final price.</p>`}
     </div>`}
 
     <div class="mt-5">
@@ -1775,29 +2550,29 @@ function renderStep4() {
     </div>
     ${renderPricePanel()}
 
-    <p class="text-sm font-medium mt-8">How will you pay?</p>
-    <div class="mt-2 grid sm:grid-cols-2 gap-3">
-      <button type="button" class="text-left rounded-2xl border ${d.payMethod==='cash'?'border-forest ring-2 ring-forest/20':'border-forest/15'} bg-paper p-4" data-action="pay-method" data-method="cash">
+    <h2 class="font-display text-xl mt-8">How will you pay?</h2>
+    <div class="mt-3 grid sm:grid-cols-2 gap-3">
+      <button type="button" class="text-left rounded-2xl border ${d.payMethod==='cash'?'border-forest ring-2 ring-forest/20 bg-paper':'border-forest/15 bg-paper'} p-4" data-action="pay-method" data-method="cash">
         <span class="font-semibold">Cash</span>
         <span class="block text-sm text-forest/70 mt-1">Pay in person when the job is done.</span>
       </button>
-      <button type="button" class="text-left rounded-2xl border ${d.payMethod==='venmo'?'border-forest ring-2 ring-forest/20':'border-forest/15'} bg-paper p-4" data-action="pay-method" data-method="venmo">
+      <button type="button" class="text-left rounded-2xl border ${d.payMethod==='venmo'?'border-forest ring-2 ring-forest/20 bg-paper':'border-forest/15 bg-paper'} p-4" data-action="pay-method" data-method="venmo">
         <span class="font-semibold">Venmo</span>
-        <span class="block text-sm text-forest/70 mt-1">${ven ? 'Send to @' + esc(ven) + ' when the job is done.' : 'Venmo handle is not set yet.'}</span>
+        <span class="block text-sm text-forest/70 mt-1">${ven ? 'Send to @' + esc(ven) + ' when the job is done.' : 'No Venmo handle is set yet.'}</span>
       </button>
     </div>
-    ${d.payMethod==='venmo' && ven ? `<div class="mt-3 flex flex-wrap items-center gap-2 text-sm bg-mist rounded-2xl px-4 py-3">
-      <span>Venmo: <strong>@${esc(ven)}</strong></span>
+    ${d.payMethod==='venmo' && ven ? `<div class="mt-3 text-sm bg-mist rounded-xl px-3 py-2">
+      Venmo: <strong>@${esc(ven)}</strong>
       <button type="button" class="underline font-semibold" data-action="copy-venmo" data-handle="${esc(ven)}">Copy</button>
       <a class="underline font-semibold" href="${esc(venmoUrl(ven))}" target="_blank" rel="noopener">Open Venmo</a>
     </div>` : ''}
 
     <div class="mt-6 grid sm:grid-cols-3 gap-3">
       <label class="text-sm font-medium sm:col-span-1">Your name
-        <input name="name" type="text" autocomplete="name" class="mt-1 w-full rounded-xl border border-forest/15 bg-paper px-3.5 py-2.5" value="${esc(d.name)}" />
+        <input name="name" type="text" autocomplete="name" class="mt-1 w-full min-w-0 rounded-xl border border-forest/15 bg-paper px-3.5 py-2.5" value="${esc(d.name)}" />
       </label>
-      <label class="text-sm font-medium">Email
-        <input name="email" type="email" autocomplete="email" class="mt-1 w-full rounded-xl border border-forest/15 bg-paper px-3.5 py-2.5" value="${esc(d.email)}" />
+      <label class="text-sm font-medium min-w-0">Email
+        <input name="email" type="email" autocomplete="email" class="mt-1 w-full min-w-0 rounded-xl border border-forest/15 bg-paper px-3.5 py-2.5" value="${esc(d.email)}" />
       </label>
       <label class="text-sm font-medium">Phone
         <input name="phone" type="tel" autocomplete="tel" class="mt-1 w-full rounded-xl border border-forest/15 bg-paper px-3.5 py-2.5" value="${esc(d.phone)}" />
@@ -1806,8 +2581,8 @@ function renderStep4() {
     ${d.startMs && (Number(d.price) || 0) >= 1 && d.payMethod ? `<div class="mt-6 rounded-2xl border border-forest/10 bg-paper p-4 text-sm">
       <p class="text-[11px] uppercase tracking-[0.14em] font-semibold text-teal">Review before you send</p>
       <p class="mt-1 font-semibold">${esc(d.slotLabel || formatSlot(d.startMs, d.endMs, true))}</p>
-      <p class="text-forest/70">${esc(w ? w.name : '')} · ${esc((d.jobTypes||[]).map(id => (jobTypeById(id)||{}).label).filter(Boolean).join(', '))}</p>
-      <p class="mt-1">${d.payType==='hour' ? esc(payTypeLabel(d)) + ' = ' : ''}${money(Number(d.price)||0)} + ${money(Number(d.tip)||0)} tip = <strong>${money((Number(d.price)||0)+(Number(d.tip)||0))}</strong> · ${d.payMethod==='venmo' ? 'Venmo' : 'Cash'}</p>
+      <p class="text-forest/70">${esc(names)} · ${esc((d.jobTypes||[]).map(id => (jobTypeById(id)||{}).label).filter(Boolean).join(', '))}</p>
+      <p class="mt-1">${d.payType==='hour' ? esc(payTypeLabel(Object.assign({}, d, { helperCount: nHelp, rate, hours: d.hours }))) + ' = ' : ''}${money(Number(d.price)||0)} + ${money(Number(d.tip)||0)} tip = <strong>${money((Number(d.price)||0)+(Number(d.tip)||0))}</strong> · ${d.payMethod==='venmo' ? 'Venmo' : 'Cash'}</p>
     </div>` : ''}
   </section>`;
 }
@@ -2000,12 +2775,17 @@ function validateStep(step) {
   }
   if (step === 2) {
     if (!d.location || !Number.isFinite(d.location.lat)) return 'Set where you live: type a zip, search an address, use your location, or tap the map.';
+    if (d.house && workSqFt(d) < 1) return 'Pick the parts of the yard they should do, or draw the area, so we can estimate the work.';
     return '';
   }
   if (step === 3) {
-    const w = workerById(d.workerId);
-    if (!w) return 'Pick who you want to hire.';
-    if (milesBetween(workerCenter(w), d.location) > workerRadius(w)) return 'That person does not cover this area. Pick someone who does.';
+    const ids = selectedWorkerIds(d);
+    if (!ids.length) return 'Pick at least one person to hire. You can select more than one, or all of them.';
+    const far = ids.find(id => {
+      const w = workerById(id);
+      return !w || milesBetween(workerCenter(w), d.location) > workerRadius(w);
+    });
+    if (far) return 'One of the people you picked does not cover this area. Remove them or pick someone who does.';
     return '';
   }
   if (step === 4) {
@@ -2015,8 +2795,8 @@ function validateStep(step) {
     const tip = Number(d.tip);
     if (!Number.isFinite(tip) || tip < 0) return 'Tip cannot be less than $0.';
     if (!d.payMethod) return 'Choose Cash or Venmo.';
-    if (d.payMethod === 'venmo' && !workerVenmo(workerById(d.workerId) || {})) {
-      return 'This person has no Venmo handle set yet. Pick Cash, or ask them for Venmo.';
+    if (d.payMethod === 'venmo' && selectedWorkers(d).some(w => !workerVenmo(w))) {
+      return 'One of the people you picked has no Venmo handle set yet. Pick Cash, or ask them for Venmo.';
     }
     if (d.payType === 'hour') {
       const hours = Number(d.hours);
@@ -2078,7 +2858,14 @@ async function submitRequest() {
     return;
   }
   const d = state.draft;
-  const worker = workerById(d.workerId);
+  const ids = selectedWorkerIds(d);
+  const workers = ids.map(workerById).filter(Boolean);
+  const worker = workers[0];
+  if (!worker) {
+    state.formErr = 'Pick at least one person to hire.';
+    render();
+    return;
+  }
   const price = Math.round(Number(d.price) * 100) / 100;
   const tip = Math.round(Number(d.tip) * 100) / 100;
   const nowStamp = (typeof firebase !== 'undefined' && firebase.firestore && !state.previewLock)
@@ -2101,13 +2888,16 @@ async function submitRequest() {
       area: d.location.area || ''
     },
     workerId: worker.id,
-    workerName: worker.name,
+    workerName: listAnd(workers.map(w => w.name)),
+    workerIds: ids,
+    workerNames: workers.map(w => w.name),
+    helperCount: workers.length,
     price,
     tip,
     total: Math.round((price + tip) * 100) / 100,
     payType: d.payType === 'hour' ? 'hour' : 'job',
-    rate: d.payType === 'hour' ? (Number(d.rate) || workerRate(worker)) : 0,
-    hours: d.payType === 'hour' ? (Number(d.hours) || 0) : 0,
+    rate: Number(d.rate) || workerRate(worker),
+    hours: d.payType === 'hour' ? (Number(d.hours) || 0) : (yardEstimate(d).hoursMid || 0),
     payMethod: d.payMethod,
     venmoHandle: d.payMethod === 'venmo' ? workerVenmo(worker) : '',
     startMs: d.startMs,
@@ -2115,13 +2905,35 @@ async function submitRequest() {
     slotLabel: d.slotLabel || formatSlot(d.startMs, d.endMs, true),
     dateTimeLocal: d.dateTimeLocal || '',
     dateTimeIso: new Date(d.startMs).toISOString(),
+    estimate: (function () {
+      const est = yardEstimate(d);
+      const y = d.yard || {};
+      const meas = est.meas;
+      return {
+        parcelSqFt: meas ? Math.round(meas.parcelSqFt) : 0,
+        buildingSqFt: meas ? Math.round(meas.buildingSqFt) : 0,
+        yardSqFt: meas ? Math.round(meas.yardSqFt) : 0,
+        workSqFt: Math.round(est.work || 0),
+        hoursMin: est.hoursMin || 0,
+        hoursMax: est.hoursMax || 0,
+        hoursMid: est.hoursMid || 0,
+        priceMin: est.priceMin || 0,
+        priceMax: est.priceMax || 0,
+        parts: ['front', 'back', 'left', 'right'].reduce((acc, k) => {
+          const sel = (y.parts && y.parts[k]) || {};
+          acc[k] = { on: !!sel.on, pct: Number(sel.pct) || 0 };
+          return acc;
+        }, {}),
+        hasDrawing: !!(y.drawn && y.drawn.length >= 4)
+      };
+    })(),
     status: 'new',
     createdAt: nowStamp,
     updatedAt: nowStamp,
     createdAtMs: Date.now()
   };
-  if (isSlotTaken(worker.id, d.startMs, d.endMs)) {
-    state.formErr = 'That time was just booked. Please pick another slot.';
+  if (ids.some(id => isSlotTaken(id, d.startMs, d.endMs))) {
+    state.formErr = 'That time was just booked for one of the people you picked. Please pick another slot.';
     render();
     return;
   }
@@ -2132,10 +2944,10 @@ async function submitRequest() {
       const id = 'preview-' + Date.now();
       const req = Object.assign({ id, createdAtMs: Date.now(), customerId: state.user.uid }, payload);
       state.myRequests = [req].concat(state.myRequests || []);
-      state.busySlots = (state.busySlots || []).concat([{
-        id: busySlotId(worker.id, d.startMs), workerId: worker.id,
+      state.busySlots = (state.busySlots || []).concat(ids.map(wid => ({
+        id: busySlotId(wid, d.startMs), workerId: wid,
         startMs: d.startMs, endMs: d.endMs, requestId: id, customerId: state.user.uid
-      }]);
+      })));
       maybeEmailNotice(req);
       state.selectedId = id;
       state.view = 'confirmation';
@@ -2145,15 +2957,16 @@ async function submitRequest() {
       return;
     }
     const ref = db.collection('hire_requests').doc();
-    const slotRef = db.collection('hire_busy_slots').doc(busySlotId(worker.id, d.startMs));
     const batch = db.batch();
     batch.set(ref, payload);
-    batch.set(slotRef, {
-      workerId: worker.id,
-      startMs: d.startMs,
-      endMs: d.endMs,
-      requestId: ref.id,
-      customerId: state.user.uid
+    ids.forEach(wid => {
+      batch.set(db.collection('hire_busy_slots').doc(busySlotId(wid, d.startMs)), {
+        workerId: wid,
+        startMs: d.startMs,
+        endMs: d.endMs,
+        requestId: ref.id,
+        customerId: state.user.uid
+      });
     });
     await batch.commit();
     try {
@@ -2209,8 +3022,12 @@ function maybeEmailNotice(req) {
 }
 
 function freeBusySlot(req) {
-  if (!req || !req.workerId || !req.startMs) return null;
-  return busySlotId(req.workerId, req.startMs);
+  const ids = freeBusySlotIds(req);
+  return ids[0] || null;
+}
+function freeBusySlotIds(req) {
+  if (!req || !req.startMs) return [];
+  return requestWorkerIds(req).map(id => busySlotId(id, req.startMs));
 }
 
 function applyLocalStatus(id, status, extras) {
@@ -2220,8 +3037,8 @@ function applyLocalStatus(id, status, extras) {
   state.allRequests = touch(state.allRequests);
   if (status === 'canceled' || status === 'done' || status === 'paid') {
     const req = (state.myRequests || []).concat(state.allRequests || []).find(r => r.id === id);
-    const sid = freeBusySlot(req);
-    if (sid) state.busySlots = (state.busySlots || []).filter(s => s.id !== sid && s.requestId !== id);
+    const sids = freeBusySlotIds(req);
+    if (sids.length) state.busySlots = (state.busySlots || []).filter(s => s.requestId !== id && !sids.includes(s.id));
   }
 }
 
@@ -2240,8 +3057,7 @@ async function cancelMine(id) {
       status: 'canceled',
       updatedAt: firebase.firestore.FieldValue.serverTimestamp()
     });
-    const sid = freeBusySlot(req);
-    if (sid) batch.delete(db.collection('hire_busy_slots').doc(sid));
+    freeBusySlotIds(req).forEach(sid => batch.delete(db.collection('hire_busy_slots').doc(sid)));
     await batch.commit();
   } catch (err) {
     state.banner = err.code === 'permission-denied'
@@ -2282,8 +3098,7 @@ async function setAdminStatus(id, status, extras) {
       updatedAt: firebase.firestore.FieldValue.serverTimestamp()
     }, patch));
     if (status === 'canceled' || status === 'done' || status === 'paid') {
-      const sid = freeBusySlot(req);
-      if (sid) batch.delete(db.collection('hire_busy_slots').doc(sid));
+      freeBusySlotIds(req).forEach(sid => batch.delete(db.collection('hire_busy_slots').doc(sid)));
     }
     await batch.commit();
     state.pendingStatus = '';
@@ -2500,7 +3315,7 @@ function renderHeader() {
           ${signed && !boss ? navBtn('request', 'New', 'New request') : ''}
           ${signed && !boss ? navBtn('mine', 'Requests', 'My requests') : ''}
           ${!signed ? `<button type="button" class="hidden sm:inline-flex px-3 py-1.5 rounded-full hover:bg-forest/5" data-action="nav" data-view="request">Get help</button>` : ''}
-          ${signed ? `<span class="hidden lg:inline text-forest/70 max-w-[9rem] truncate">${esc((state.profile && state.profile.name) || state.user.email)}</span>
+          ${signed ? `<span class="hidden md:inline text-forest/70 max-w-[14rem] truncate">${esc((state.profile && state.profile.name) || state.user.email)}</span>
             <button type="button" class="px-2.5 sm:px-3 py-1.5 rounded-full hover:bg-forest/5" data-action="signout">Sign out</button>`
             : `<button type="button" class="px-3.5 py-1.5 rounded-full bg-forest text-cream hover:bg-teal" data-action="nav" data-view="auth">Sign in</button>`}
         </nav>
@@ -2633,7 +3448,7 @@ function renderAuth() {
 const STEP_LABELS = ['Job', 'Place', 'Person', 'Time & pay'];
 
 function renderRequest() {
-  return `<div class="max-w-3xl mx-auto px-4 sm:px-6 py-8 pb-48">
+  return `<div class="max-w-3xl mx-auto px-4 sm:px-6 py-8 pb-56">
     <div class="sm:hidden mb-5">
       <div class="flex items-center justify-between text-sm mb-2">
         <span class="font-semibold">Step ${state.step} of 4 · ${esc(STEP_LABELS[state.step-1])}</span>
@@ -2681,11 +3496,11 @@ function renderStep1() {
   const chips = CONFIG.jobTypes.map(j => `
     <label class="job-chip cursor-pointer">
       <input type="checkbox" name="jobType" value="${esc(j.id)}" ${d.jobTypes.includes(j.id) ? 'checked' : ''} />
-      <span class="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full border border-forest/15 bg-paper text-sm font-medium">${esc(j.label)}${j.suggestedPrice ? `<span class="opacity-70">· ${moneyShort(j.suggestedPrice)}</span>` : ''}</span>
+      <span class="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full border border-forest/15 bg-paper text-sm font-medium">${esc(j.label)}</span>
     </label>`).join('');
   return `<section>
     <h1 class="font-display text-3xl">What do you need help with?</h1>
-    <p class="text-forest/70 mt-2">You can pick more than one. Suggested prices are only a starting point.</p>
+    <p class="text-forest/70 mt-2">You can pick more than one. After you choose your house, we estimate time and price from the yard size at $25 an hour per helper.</p>
     <div class="mt-6 flex flex-wrap gap-2">${chips}</div>
     <label class="block mt-6 text-sm font-medium">Tell us more <span class="font-normal text-forest/50">(needed if you pick Other)</span>
       <textarea name="jobNote" rows="4" class="mt-1.5 w-full rounded-2xl border border-forest/15 bg-paper px-3.5 py-3 text-sm" placeholder="Example: two-car driveway, packed snow, before 9am">${esc(d.jobNote)}</textarea>
@@ -2746,13 +3561,7 @@ function renderStep2() {
     <button type="button" class="block w-full text-left px-3 py-2.5 text-sm hover:bg-mist ${i ? 'border-t border-forest/10' : ''}" data-action="pick-result" data-i="${i}">${esc(r.display)}</button>`).join('');
   return `<section>
     <h1 class="font-display text-[1.7rem] sm:text-3xl leading-tight">Where should they come?</h1>
-    <p class="text-forest/70 mt-2">Tap your house on the map. We cover all of Briarcliff in Kansas City, plus The Palisades next door.</p>
-    <div class="mt-4 rounded-3xl overflow-hidden border border-forest/10 shadow-card bg-[#F1F0EC] relative">
-      <p class="absolute inset-0 grid place-items-center text-sm text-forest/55 pointer-events-none">Loading the map…</p>
-      <div id="customerMapHost" class="customer-map-h w-full relative z-[1]"></div>
-      ${!d.house ? `<div class="absolute top-3 left-3 z-[5] pointer-events-none rounded-full bg-paper/95 shadow-card px-3 py-1.5 text-xs font-semibold text-forest">Tap your house</div>` : ''}
-    </div>
-    ${renderHouseCard()}
+    <p class="text-forest/70 mt-2">Tap your house on the map. We cover all of Briarcliff in Kansas City, plus The Palisades next door. After you pick a lot, we switch to satellite so you can see the yard.</p>
     <div class="mt-5 grid sm:grid-cols-[9rem,1fr] gap-3">
       <label class="text-sm font-medium">Zip code
         <span class="mt-1 flex gap-1">
@@ -2773,16 +3582,31 @@ function renderStep2() {
       ${state.geoBusy ? `<p class="text-sm text-teal">${esc(state.geoBusy)}</p>` : ''}
     </div>
     ${state.geoErr ? `<p class="mt-2 text-sm bg-red-50 text-red-800 rounded-xl px-3 py-2">${esc(state.geoErr)}</p>` : ''}
+    ${!state.geoErr && state.geoMsg ? `<p class="mt-2 text-sm bg-mist text-forest rounded-xl px-3 py-2">${esc(state.geoMsg)}</p>` : ''}
+    <div class="mt-4 rounded-3xl overflow-hidden border border-forest/10 shadow-card bg-[#F1F0EC] relative">
+      <p class="absolute inset-0 grid place-items-center text-sm text-forest/55 pointer-events-none">Loading the map…</p>
+      <div id="customerMapHost" class="customer-map-h w-full relative z-[1]"></div>
+      ${renderMapBaseToggle()}
+      ${!d.house && !state.drawMode ? `<div class="absolute top-3 left-3 z-[5] pointer-events-none rounded-full bg-paper/95 shadow-card px-3 py-1.5 text-xs font-semibold text-forest">Tap your house</div>` : ''}
+    </div>
+    ${renderHouseCard()}
+    ${renderYardPanel()}
   </section>`;
 }
 
 function renderStep3() {
   const loc = state.draft.location;
   const list = coveringWorkers(loc);
+  const selectedIds = selectedWorkerIds();
   const cards = list.map(w => {
-    const selected = state.draft.workerId === w.id;
-    const dist = loc ? (w.covers ? fmtMiles(w.miles) + ' away' : fmtMiles(w.miles) + ' away · too far') : 'Set your place to see distance';
+    const selected = selectedIds.includes(w.id);
+    const dist = helperDistanceLabel(w, loc);
     const ven = workerVenmo(w);
+    const rate = workerRate(w);
+    const placeUrl = loc ? (hasRealHome(w) ? directionsUrl(w.home, loc) : googlePlaceUrl(loc.address, loc.lat, loc.lng)) : '#';
+    const placeLbl = hasRealHome(w)
+      ? '<span class="sm:hidden">Directions</span><span class="hidden sm:inline">Get directions in Google Maps</span>'
+      : '<span class="sm:hidden">Map</span><span class="hidden sm:inline">Open this house in Google Maps</span>';
     return `<article class="rounded-3xl border ${selected ? 'border-forest ring-2 ring-forest/20' : 'border-forest/10'} bg-paper shadow-card p-5 flex flex-col gap-3 ${w.covers ? '' : 'opacity-70'}">
       <div class="flex gap-4">
         ${photoEl(w, 'h-16 w-16')}
@@ -2798,22 +3622,27 @@ function renderStep3() {
       <p class="flex flex-wrap gap-1.5">${(w.skills || []).map(s => `<span class="text-[11px] px-2 py-0.5 rounded-full ${w.skillMatch && (state.draft.jobTypes||[]).length ? 'bg-mist' : 'bg-sand'}">${esc(s)}</span>`).join('')}</p>
       ${!w.skillMatch && (state.draft.jobTypes||[]).length ? `<p class="text-xs text-forest/60">This job is not in their listed skills. You can still ask.</p>` : ''}
       <div class="flex flex-wrap gap-2">
-        <button type="button" ${w.covers ? '' : 'disabled'} class="px-4 py-2 rounded-full text-sm font-semibold ${selected ? 'bg-forest text-cream' : 'bg-forest/10 text-forest'} disabled:opacity-40" data-action="pick-worker" data-id="${esc(w.id)}">${selected ? 'Selected' : (w.covers ? 'Choose ' + esc(w.name) : 'Outside their area')}</button>
-        <a class="px-4 py-2 rounded-full border border-forest/15 text-sm font-semibold" href="${esc(directionsUrl(loc, workerCenter(w)))}" target="_blank" rel="noopener"><span class="sm:hidden">Directions</span><span class="hidden sm:inline">Get directions in Google Maps</span></a>
+        <button type="button" ${w.covers ? '' : 'disabled'} class="px-4 py-2 rounded-full text-sm font-semibold ${selected ? 'bg-forest text-cream' : 'bg-forest/10 text-forest'} disabled:opacity-40" data-action="pick-worker" data-id="${esc(w.id)}">${selected ? 'Selected' : (w.covers ? 'Add ' + esc(w.name) : 'Outside their area')}</button>
+        <a class="px-4 py-2 rounded-full border border-forest/15 text-sm font-semibold" href="${esc(placeUrl)}" target="_blank" rel="noopener">${placeLbl}</a>
       </div>
-      <p class="text-xs text-forest/60">${esc(hoursSummary(w.id))} · ${moneyShort(workerRate(w))} an hour</p>
+      <p class="text-xs text-forest/60">${esc(hoursSummary(w.id))} · ${moneyShort(rate)} an hour</p>
       ${ven ? `<p class="text-xs text-forest/60">Venmo: @${esc(ven)}</p>` : ''}
     </article>`;
   }).join('');
   const none = loc && !list.some(w => w.covers);
+  const n = selectedIds.length;
   return `<section>
     <h1 class="font-display text-3xl">Who do you want to hire?</h1>
-    <p class="text-forest/70 mt-2">${loc ? 'People who cover ' + esc(loc.address) + '.' : 'Set your place first so we can see who can come to you.'}</p>
-    ${none ? `<p class="mt-4 text-sm bg-amber-50 text-amber-950 rounded-xl px-3 py-2">Nobody in the list covers this place yet. The work area is ${esc(CONFIG.serviceArea.label)}, about ${esc(String(CONFIG.serviceArea.radiusMiles))} miles.</p>` : ''}
+    <p class="text-forest/70 mt-2">${loc ? 'You can pick more than one person, or everyone who covers ' + esc(loc.address) + '. Each helper is ' + moneyShort(Number(CONFIG.defaultHourlyRate) || 25) + ' an hour, and the total scales with how many you pick. A time has to be free for all of them.' : 'Set your place first so we can see who can come to you.'}</p>
+    ${list.some(w => w.covers) ? `<div class="mt-4 flex flex-wrap gap-2">
+      <button type="button" class="px-4 py-2 rounded-full border border-forest/15 bg-paper text-sm font-semibold" data-action="select-all-workers">Select all who cover this house</button>
+      ${n ? `<button type="button" class="px-4 py-2 rounded-full border border-forest/15 text-sm font-semibold" data-action="clear-workers">Clear</button>` : ''}
+    </div>` : ''}
+    ${n ? `<p class="mt-3 text-sm font-semibold text-forest">${n === 1 ? '1 helper selected' : n + ' helpers selected'} · ${moneyShort(Number(CONFIG.defaultHourlyRate) || 25)} an hour each</p>` : ''}
+    ${none ? `<p class="mt-4 text-sm bg-amber-50 text-amber-950 rounded-xl px-3 py-2">Nobody in the list covers this place yet. The work area is ${esc(CONFIG.serviceArea.label)}.</p>` : ''}
     <div class="mt-5 grid gap-4">${cards}</div>
   </section>`;
 }
-
 
 function requestCard(req, opts) {
   const admin = opts && opts.admin;
@@ -2822,7 +3651,7 @@ function requestCard(req, opts) {
   return `<article class="bg-paper rounded-2xl shadow-card p-4 sm:p-5 ${state.selectedId===req.id ? 'ring-2 ring-forest/20' : ''}">
     <div class="flex flex-wrap items-start gap-2 justify-between">
       <div>
-        <p class="font-semibold">${esc(admin ? (req.customerName || 'Customer') : (req.workerName || 'Helper'))}</p>
+        <p class="font-semibold">${esc(admin ? (req.customerName || 'Customer') : requestWorkerLabel(req))}</p>
         <p class="text-sm text-forest/70">${esc(jobs) || 'Job'}</p>
       </div>
       <span class="text-[11px] uppercase tracking-wide px-2 py-0.5 rounded-full ${statusTone(st)}">${esc(statusLabel(st))}</span>
@@ -2871,7 +3700,7 @@ function renderConfirmation() {
   return `<div class="max-w-lg mx-auto px-4 py-16">
     <div class="bg-paper rounded-3xl shadow-card p-8">
       <p class="text-sm uppercase tracking-[0.16em] text-teal font-semibold">Saved</p>
-      <h1 class="font-display text-3xl mt-1">Request sent to ${esc(req.workerName)}</h1>
+      <h1 class="font-display text-3xl mt-1">Request sent to ${esc(requestWorkerLabel(req))}</h1>
       <dl class="mt-5 space-y-2 text-sm">
         <div><dt class="text-forest/60">Job</dt><dd>${esc((req.jobTypeLabels||[]).join(', '))}</dd></div>
         ${req.jobNote ? `<div><dt class="text-forest/60">Notes</dt><dd>${esc(req.jobNote)}</dd></div>` : ''}
@@ -3181,7 +4010,7 @@ function renderAdminDetail(req) {
               <br><a class="underline" href="${esc(zillowSearchUrl(loc.address))}" target="_blank" rel="noopener">View on Zillow</a>
               <br><a class="underline" href="${esc(directionsUrl(workerCenter(workerById(req.workerId)||{}), loc))}" target="_blank" rel="noopener">Get directions in Google Maps</a>` : ''}
           </dd></div>
-          <div><dt class="text-forest/55">Helper</dt><dd class="mt-0.5">${esc(req.workerName || '')}</dd></div>
+          <div><dt class="text-forest/55">Helper</dt><dd class="mt-0.5">${esc(requestWorkerLabel(req))}</dd></div>
           <div><dt class="text-forest/55">Pay</dt><dd class="mt-0.5">${esc(payTypeLabel(req))}<br>
             ${money(requestPrice(req))} + ${money(req.tip)} tip = <strong>${money(requestTotal(req))}</strong><br>
             ${req.payMethod==='venmo' ? 'Venmo' + (req.venmoHandle ? ' @' + esc(req.venmoHandle) : '') : 'Cash'}
@@ -3341,12 +4170,52 @@ async function onClick(ev) {
     return;
   }
   if (action === 'pick-worker') {
-    state.draft.workerId = btn.getAttribute('data-id') || '';
+    toggleWorker(btn.getAttribute('data-id') || '');
     state.formErr = '';
     state.pickedDay = null;
-    if (state.draft.startMs && !slotStillOk()) clearSlot();
-    applySuggestedPrice(false);
-    saveDraft();
+    render();
+    return;
+  }
+  if (action === 'select-all-workers') {
+    selectAllCoveringWorkers();
+    state.formErr = '';
+    state.pickedDay = null;
+    render();
+    return;
+  }
+  if (action === 'clear-workers') {
+    setSelectedWorkers([]);
+    state.formErr = '';
+    render();
+    return;
+  }
+  if (action === 'map-base') {
+    setCustomerBase(btn.getAttribute('data-base') || 'streets');
+    render();
+    return;
+  }
+  if (action === 'yard-part') {
+    const key = btn.getAttribute('data-part');
+    const on = btn.type === 'checkbox' ? btn.checked : !(((state.draft.yard||{}).parts||{})[key]||{}).on;
+    setYardPart(key, on);
+    render();
+    return;
+  }
+  if (action === 'yard-whole') { setWholeYard(); return; }
+  if (action === 'yard-clear') { clearYardSelection(); return; }
+  if (action === 'yard-start-draw') { startDrawArea(); return; }
+  if (action === 'yard-close-draw') { closeDrawnArea(); return; }
+  if (action === 'yard-cancel-draw') { cancelDrawArea(); return; }
+  if (action === 'yard-clear-draw') { clearDrawnArea(); return; }
+  if (action === 'cal-prev') {
+    const m = calendarMonth();
+    setCalendarMonth(m.year, m.month - 1);
+    render();
+    return;
+  }
+  if (action === 'cal-next') {
+    const m = calendarMonth();
+    setCalendarMonth(m.year, m.month + 1);
     render();
     return;
   }
@@ -3416,6 +4285,11 @@ async function onSubmit(ev) {
 
 function onInput(ev) {
   const el = ev.target;
+  const action = el && el.getAttribute && el.getAttribute('data-action');
+  if (action === 'yard-pct') {
+    setYardPart(el.getAttribute('data-part'), true, Number(el.value));
+    return;
+  }
   const name = el && el.name;
   if (!name) return;
   if (name === 'jobNote') { state.draft.jobNote = el.value; saveDraft(); return; }
@@ -3474,6 +4348,17 @@ function onInput(ev) {
 
 async function onChange(ev) {
   const el = ev.target;
+  const action = el && el.getAttribute && el.getAttribute('data-action');
+  if (action === 'yard-part') {
+    setYardPart(el.getAttribute('data-part'), el.type === 'checkbox' ? el.checked : true);
+    render();
+    return;
+  }
+  if (action === 'yard-pct') {
+    setYardPart(el.getAttribute('data-part'), true, Number(el.value));
+    render();
+    return;
+  }
   const name = el && el.name;
   if (name === 'jobType') {
     const id = el.value;
@@ -3534,10 +4419,23 @@ async function findZipFromDraft() {
   state.searchResults = [];
   render();
   try {
-    const found = await lookupZip(state.draft.zipInput);
-    setLocation(found, { fly: true, clearHouse: true });
-    state.geoBusy = '';
-    state.geoMsg = 'We found ' + found.display;
+    const raw = text(state.draft.zipInput).replace(/\D/g, '').slice(0, 5);
+    if (coveredZips().includes(raw)) {
+      state.draft.house = null;
+      state.draft.yard = { parts: {}, drawn: null, drawing: [] };
+      state.draft.location = null;
+      state.draft.zipInput = raw;
+      highlightCustomerParcel(null);
+      state.geoBusy = '';
+      state.geoErr = '';
+      state.geoMsg = 'We cover part of ' + raw + '. Zoom the map and tap your house — the center of that zip sits outside Briarcliff.';
+      if (customerMap) fitBriarcliff(customerMap, true);
+    } else {
+      const found = await lookupZip(state.draft.zipInput);
+      setLocation(found, { fly: true, clearHouse: true });
+      state.geoBusy = '';
+      state.geoMsg = 'We found ' + found.display;
+    }
   } catch (err) {
     state.geoBusy = '';
     state.geoErr = err.message || 'Could not find that zip code.';
@@ -3551,7 +4449,13 @@ async function searchAddressFromDraft() {
   render();
   try {
     const rows = await searchAddress(state.draft.addressInput);
-    state.searchResults = rows;
+    const seen = {};
+    state.searchResults = rows.filter(r => {
+      const k = (r.display || '') + '|' + Number(r.lat).toFixed(5) + ',' + Number(r.lng).toFixed(5);
+      if (seen[k]) return false;
+      seen[k] = 1;
+      return true;
+    });
     state.geoBusy = '';
     if (rows.length === 1) {
       setLocation(rows[0], { fly: true, select: true });
@@ -3625,12 +4529,12 @@ function samplePreviewRequests() {
   const b1 = back(1), b2 = back(2), b3 = back(3), b5 = back(5);
   return [
     mk('p1', 2*3600000, 'new', ezra, ['snow','shovel'], ['Snow blowing','Shoveling'], 100, 15, 'venmo', here, 'Alex Rivera', lateToday, { jobNote: 'Two-car driveway on N Mulberry. Packed snow.' }),
-    mk('p2', 26*3600000, 'accepted', gab, ['mowing'], ['Lawn mowing'], 80, 12, 'cash', nearby, 'Sam Patel', sampleSlot(d1.year, d1.month, d1.day, 10, 2), { payType: 'hour', rate: 40, hours: 2 }),
+    mk('p2', 26*3600000, 'accepted', gab, ['mowing'], ['Lawn mowing'], 50, 8, 'cash', nearby, 'Sam Patel', sampleSlot(d1.year, d1.month, d1.day, 10, 2), { payType: 'hour', rate: 25, hours: 2 }),
     mk('p8', 4*3600000, 'new', owen, ['leaves'], ['Leaf raking'], 50, 5, 'venmo', east, 'Chris Alvarez', sampleSlot(d2.year, d2.month, d2.day, 16, 1)),
-    mk('p9', 6*3600000, 'accepted', ezra, ['cleanup'], ['Yard cleanup'], 120, 18, 'venmo', here, 'Morgan Diaz', sampleSlot(d2.year, d2.month, d2.day, 15, 3), { payType: 'hour', rate: 40, hours: 3 }),
+    mk('p9', 6*3600000, 'accepted', ezra, ['cleanup'], ['Yard cleanup'], 75, 11, 'venmo', here, 'Morgan Diaz', sampleSlot(d2.year, d2.month, d2.day, 15, 3), { payType: 'hour', rate: 25, hours: 3 }),
     mk('p3', 3*86400000, 'paid', owen, ['leaves','cleanup'], ['Leaf raking','Yard cleanup'], 120, 20, 'venmo', east, 'Jordan Lee', sampleSlot(b3.year, b3.month, b3.day, 15, 1)),
     mk('p4', 2*86400000, 'done', ezra, ['shovel'], ['Shoveling'], 40, 0, 'cash', here, 'Taylor Brooks', sampleSlot(b2.year, b2.month, b2.day, 16, 1), { priceFinal: 45 }),
-    mk('p5', 5*86400000, 'paid', gab, ['mowing'], ['Lawn mowing'], 60, 8, 'venmo', nearby, 'Riley Chen', sampleSlot(b5.year, b5.month, b5.day, 15, 2), { payType: 'hour', rate: 40, hours: 1.5, hoursFinal: 1.5, priceFinal: 70 }),
+    mk('p5', 5*86400000, 'paid', gab, ['mowing'], ['Lawn mowing'], 60, 8, 'venmo', nearby, 'Riley Chen', sampleSlot(b5.year, b5.month, b5.day, 15, 2), { payType: 'hour', rate: 25, hours: 1.5, hoursFinal: 1.5, priceFinal: 38 }),
     mk('p6', 8*86400000, 'canceled', owen, ['snow'], ['Snow blowing'], 60, 0, 'cash', east, 'Casey Nguyen', sampleSlot(b5.year, b5.month, b5.day, 10, 1)),
     mk('p7', 1*86400000, 'paid', ezra, ['cleanup'], ['Yard cleanup'], 70, 15, 'venmo', here, 'Jamie Cole', sampleSlot(b1.year, b1.month, b1.day, 15, 1))
   ];
@@ -3703,24 +4607,27 @@ window.__HireNearbyTest = {
       location: { lat: 39.173642, lng: -94.596525, address: '4326 N Mulberry Dr, Kansas City, MO 64116', zip: '64116', parcelId: '88197', area: 'Briarcliff West' },
       zipInput: '64116',
       workerId: 'ezra',
-      price: '100',
-      tip: 15,
+      workerIds: ['ezra'],
+      price: '',
+      tip: 0,
       tipPercent: 15,
       tipMode: 'percent',
       payMethod: 'venmo',
       payType: 'job',
       hours: 2,
-      rate: 40,
+      rate: 25,
       name: 'Alex Rivera',
       email: 'alex@example.com',
       phone: '816-555-0142',
-      priceTouched: true
+      priceTouched: false,
+      house: { parcelId: '88197', area: 'Briarcliff West', zip: '64116', units: 0, address: '4326 N Mulberry Dr, Kansas City, MO 64116', street: '', lat: 39.173642, lng: -94.596525 }
     };
     state.draft = Object.assign(emptyDraft(), base, extras || {});
     if (state.draft.startMs && state.draft.endMs) {
       state.draft.slotLabel = state.draft.slotLabel || formatSlot(state.draft.startMs, state.draft.endMs, true);
     }
-    render();
+    if (state.draft.house) setWholeYard();
+    else { applySuggestedPrice(false); render(); }
     if (state.step === 2) setTimeout(() => { if (customerMap) { resizeMap(customerMap); } }, 200);
   },
   showAdmin(requests, opts) {
@@ -3800,7 +4707,23 @@ window.__HireNearbyTest = {
   },
   fit(which) { const m = which === 'admin' ? adminMap : customerMap; if (m) fitBriarcliff(m, false); },
   tap(lng, lat) { onCustomerMapTap(lng, lat); },
-  selectedAddress() { return state.draft.house ? state.draft.house.address : null; }
+  selectedAddress() { return state.draft.house ? state.draft.house.address : null; },
+  selectedWorkerIds,
+  toggleWorker,
+  selectAllCoveringWorkers,
+  setWholeYard,
+  setYardPart,
+  workSqFt,
+  yardEstimate,
+  measureHouseYard,
+  setCustomerBase,
+  setCalendarMonth,
+  calendarMonth,
+  slotsForTeam,
+  openTeamSlots,
+  dayAvailability,
+  helperCount,
+  setSelectedWorkers
 };
 
 boot();

@@ -1,0 +1,150 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isYou(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    // Put the same boss email(s) as in the website CONFIG, in lowercase.
+    function isAdmin() {
+      return signedIn() && request.auth.token.email in [
+        'eaugur30@ncblazers.org'
+      ];
+    }
+
+    // GrokShare saves (do not change this block)
+    match /users/{uid} {
+      allow read, write: if isYou(uid);
+    }
+
+    // HireNearby profiles
+    match /hire_users/{uid} {
+      allow read: if isYou(uid) || isAdmin();
+
+      allow create: if isYou(uid)
+        && request.resource.data.email == request.auth.token.email
+        && (
+          request.resource.data.role == 'customer'
+          || (isAdmin() && request.resource.data.role == 'admin')
+        );
+
+      allow update: if isAdmin()
+        || (
+          isYou(uid)
+          && request.resource.data.role == resource.data.role
+          && request.resource.data.email == resource.data.email
+        );
+
+      allow delete: if false;
+    }
+
+    // HireNearby job requests
+    match /hire_requests/{id} {
+      allow read: if isAdmin()
+        || (signedIn() && resource.data.customerId == request.auth.uid);
+
+      allow create: if signedIn()
+        && request.resource.data.customerId == request.auth.uid
+        && request.resource.data.customerEmail == request.auth.token.email
+        && request.resource.data.status == 'new'
+        && request.resource.data.payType in ['job', 'hour']
+        && request.resource.data.price is number
+        && request.resource.data.price >= 1
+        && request.resource.data.price <= 5000
+        && request.resource.data.tip is number
+        && request.resource.data.tip >= 0
+        && request.resource.data.tip <= 2000
+        && request.resource.data.rate is number
+        && request.resource.data.rate >= 0
+        && request.resource.data.rate <= 500
+        && request.resource.data.hours is number
+        && request.resource.data.hours >= 0
+        && request.resource.data.hours <= 24
+        && request.resource.data.startMs is number
+        && request.resource.data.endMs is number
+        && request.resource.data.endMs > request.resource.data.startMs
+        && request.resource.data.workerId is string
+        && request.resource.data.workerId.size() > 0
+        && request.resource.data.workerId.size() < 40
+        && request.resource.data.workerIds is list
+        && request.resource.data.workerIds.size() > 0
+        && request.resource.data.workerIds.size() <= 12
+        && request.resource.data.workerIds.hasAll([request.resource.data.workerId])
+        && request.resource.data.helperCount is number
+        && request.resource.data.helperCount >= 1
+        && request.resource.data.helperCount <= 12;
+
+      allow update: if isAdmin()
+        || (
+          signedIn()
+          && resource.data.customerId == request.auth.uid
+          && resource.data.status == 'new'
+          && request.resource.data.status == 'canceled'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+        );
+
+      allow delete: if isAdmin();
+    }
+
+    // Public busy times: worker and start/end only. No names, addresses, or pay.
+    // Create must be in the same write as the matching new request (see SETUP.md).
+    // Document id should be workerId + '_' + startMs so two people cannot book the same start.
+    match /hire_busy_slots/{id} {
+      function slotPath(rid) {
+        return /databases/$(database)/documents/hire_requests/$(rid);
+      }
+
+      function slotFieldsOk(d) {
+        return d.keys().hasOnly(['workerId', 'startMs', 'endMs', 'requestId', 'customerId'])
+          && d.workerId is string && d.workerId.size() > 0 && d.workerId.size() < 40
+          && d.startMs is number
+          && d.endMs is number
+          && d.endMs > d.startMs
+          && d.requestId is string && d.requestId.size() > 0 && d.requestId.size() < 80
+          && d.customerId == request.auth.uid;
+      }
+
+      function matchesOwnNewRequest(d) {
+        return existsAfter(slotPath(d.requestId))
+          && getAfter(slotPath(d.requestId)).data.customerId == request.auth.uid
+          && (
+            getAfter(slotPath(d.requestId)).data.workerId == d.workerId
+            || (
+              getAfter(slotPath(d.requestId)).data.workerIds is list
+              && getAfter(slotPath(d.requestId)).data.workerIds.hasAny([d.workerId])
+            )
+          )
+          && getAfter(slotPath(d.requestId)).data.startMs == d.startMs
+          && getAfter(slotPath(d.requestId)).data.endMs == d.endMs
+          && getAfter(slotPath(d.requestId)).data.status == 'new';
+      }
+
+      allow read: if true;
+
+      allow create: if signedIn()
+        && slotFieldsOk(request.resource.data)
+        && matchesOwnNewRequest(request.resource.data);
+
+      allow update: if false;
+
+      allow delete: if isAdmin()
+        || (
+          signedIn()
+          && resource.data.customerId == request.auth.uid
+          && existsAfter(slotPath(resource.data.requestId))
+          && getAfter(slotPath(resource.data.requestId)).data.status in ['canceled', 'done', 'paid']
+        );
+    }
+
+    // Weekly hours the boss edits. Everyone can read. Only the boss can write this one doc.
+    match /hire_settings/{id} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin() && id == 'availability';
+    }
+  }
+}
