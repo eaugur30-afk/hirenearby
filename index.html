@@ -117,6 +117,29 @@
     .cal-num { font-weight: 600; font-size: 0.95rem; line-height: 1; }
     .cal-dot { width: 6px; height: 6px; border-radius: 99px; background: #1A7A6D; margin-top: 4px; }
     .cal-full { font-size: 9px; letter-spacing: .04em; text-transform: uppercase; color: rgba(20,34,31,.45); margin-top: 2px; }
+    .cal-off-lbl { font-size: 8px; letter-spacing: .02em; text-transform: uppercase; color: rgba(20,34,31,.5); margin-top: 2px; font-weight: 700; line-height: 1.15; text-align: center; max-width: 100%; padding: 0 1px; }
+    .cal-on .cal-off-lbl { color: rgba(243,238,228,.9); }
+    .cal-mark { font-size: 8px; letter-spacing: .02em; line-height: 1.15; font-weight: 700; text-align: center; max-width: 100%; padding: 0 2px; margin-top: 2px; color: #0F3D33; }
+    .cal-mark-default { color: rgba(20,34,31,.5); font-weight: 600; }
+    .cal-mark-saved { color: #0F3D33; }
+    button.cal-cell.cal-off-saved:not(.cal-on) { background: #E8DFD0; border-color: #B8893E; }
+    button.cal-cell.drag-over { box-shadow: 0 0 0 2px #1A7A6D; background: #E8F3F0; }
+    .days-off-layout { display: grid; gap: 1.25rem; min-width: 0; }
+    .days-off-layout > * { min-width: 0; }
+    .days-off-layout .cal-cell { min-width: 0; overflow: hidden; }
+    @media (min-width: 900px) {
+      .days-off-layout { grid-template-columns: minmax(0, 1fr) 17.5rem; align-items: start; }
+    }
+    .days-off-boxes { display: flex; flex-direction: column; gap: 8px; padding: 2px 0; }
+    .days-off-box {
+      flex: 0 0 auto; width: 100%; text-align: left; cursor: grab;
+      border-radius: 1rem; border: 1px solid rgba(15,61,51,.14); background: #FBFAF7;
+      padding: 10px 12px; font-weight: 600; font-size: 0.92rem; line-height: 1.3;
+      box-shadow: 0 1px 0 rgba(15,61,51,.04);
+    }
+    .days-off-box:active { cursor: grabbing; }
+    .days-off-box.armed, .days-off-box:focus-visible { box-shadow: 0 0 0 2px #0F3D33; border-color: #0F3D33; }
+    .days-off-box-usual { background: #F3EEE4; }
     .cal-on { background: #0F3D33; color: #F3EEE4; border-color: #0F3D33; box-shadow: 0 0 0 2px rgba(15,61,51,.2); }
     .cal-on .cal-dot { background: #F3EEE4; }
     .cal-on .cal-full { color: rgba(243,238,228,.8); }
@@ -143,6 +166,28 @@
       text-transform: uppercase; padding: 2px 8px; border-radius: 999px;
       background: #fde68a; color: #78350f; line-height: 1.4;
     }
+    .rec-badge {
+      display: inline-block; font-size: 10px; font-weight: 700; letter-spacing: .08em;
+      text-transform: uppercase; padding: 3px 8px; border-radius: 999px;
+      background: #E8DFD0; color: #0F3D33; line-height: 1.3; white-space: nowrap;
+    }
+    .rec-badge-most {
+      background: #B8893E; color: #FBF7F0;
+    }
+    .cal-away .cal-away-lbl, .cal-away-partial .cal-away-lbl {
+      font-size: 9px; letter-spacing: .04em; text-transform: uppercase;
+      color: #78350f; margin-top: 2px; font-weight: 700;
+    }
+    button.cal-away:not(.cal-on), button.cal-away-partial:not(.cal-on) {
+      opacity: 1; background: #fef3c7; border-color: #f3d189; color: #78350f;
+    }
+    button.cal-away.cal-on, button.cal-away-partial.cal-on { background: #0F3D33; color: #F3EEE4; }
+    button.cal-away.cal-on .cal-away-lbl, button.cal-away-partial.cal-on .cal-away-lbl { color: #fde68a; }
+    .jeff-overlay {
+      position: fixed; inset: 0; z-index: 800; background: rgba(20,34,31,.45);
+      display: grid; place-items: center; padding: 1.25rem;
+    }
+    .jeff-card { width: min(28rem, 100%); }
   </style>
 </head>
 <body class="bg-cream text-ink font-sans antialiased">
@@ -222,18 +267,20 @@ const CONFIG = {
   defaultHourlyRate: 25,
   // Suggested hours when a customer picks "By the hour".
   defaultHours: 2,
-  // Weekly hours for every worker, unless the boss edits them in the dashboard
-  // (or a worker has their own `availability` here). Days are 0 = Sunday
-  // through 6 = Saturday. Times are America/Chicago, in 24-hour hours
-  // (15 = 3pm). A missing day means closed that day.
+  // Weekly hours for every worker, unless the boss later edits them in the
+  // dashboard (or a worker has their own `availability` here). Days are
+  // 0 = Sunday through 6 = Saturday. Times are America/Chicago, in 24-hour
+  // hours (16.5 = 4:30 PM). A missing day means closed that day.
+  // If Firebase still has the old 3–7 PM / 9 AM–6 PM defaults, the site
+  // ignores those and uses these hours until the boss saves a new schedule.
   defaultAvailability: {
-    0: { start: 9, end: 18 },
-    1: { start: 15, end: 19 },
-    2: { start: 15, end: 19 },
-    3: { start: 15, end: 19 },
-    4: { start: 15, end: 19 },
-    5: { start: 15, end: 19 },
-    6: { start: 9, end: 18 }
+    0: { start: 8, end: 20 },
+    1: { start: 16.5, end: 20.5 },
+    2: { start: 16.5, end: 20.5 },
+    3: { start: 16.5, end: 20.5 },
+    4: { start: 16.5, end: 20.5 },
+    5: { start: 16.5, end: 20.5 },
+    6: { start: 8, end: 20 }
   },
   slotMinutes: 60,
   timeZone: 'America/Chicago',
@@ -260,20 +307,24 @@ const CONFIG = {
   // Leave serviceCenter and serviceRadiusMiles off to use the shared serviceArea above.
   // To show a real "X miles away", add home: { lat, lng } for that helper.
   // Do not set home to the shared area center — that made the old distances wrong.
+  // recommended: 'most' (Most recommended) or 'yes' (Recommended). Leave off for no badge.
+  // workerOrder is how helpers are listed: Ezra, then Owen, then Gabriel.
+  workerOrder: ['ezra', 'owen', 'gabriel'],
   workers: [
     {
       id: 'ezra',
       name: 'Ezra Augur',
-      photo: 'photos/ezra.svg',
+      photo: 'photos/ezra.jpg',
       bio: 'Yard work, snow, and cleanup around Briarcliff.',
       skills: ['Snow blowing', 'Shoveling', 'Yard cleanup', 'Lawn mowing'],
       venmo: '',
-      hourlyRate: 25
+      hourlyRate: 25,
+      recommended: 'most'
     },
     {
       id: 'gabriel',
       name: 'Gabriel',
-      photo: 'photos/gabriel.svg',
+      photo: 'photos/gabriel.jpg',
       bio: 'Lawn, leaves, and yard cleanup in the Briarcliff area.',
       skills: ['Leaf raking', 'Lawn mowing', 'Yard cleanup'],
       venmo: '',
@@ -282,13 +333,58 @@ const CONFIG = {
     {
       id: 'owen',
       name: 'Owen',
-      photo: 'photos/owen.svg',
+      photo: 'photos/owen.jpg',
       bio: 'Snow, leaves, and yard help near Briarcliff.',
       skills: ['Snow blowing', 'Shoveling', 'Leaf raking', 'Yard cleanup'],
       venmo: '',
-      hourlyRate: 25
+      hourlyRate: 25,
+      recommended: 'yes'
     }
-  ]
+  ],
+
+  // Dated holiday / out-of-town windows. Exact calendar dates, so they do
+  // not repeat when the year rolls. Do not add other holidays here unless asked.
+  // start and end are inclusive, in America/Chicago. hours override the usual week.
+  holidaySchedule: [
+    {
+      id: 'winter-break-open-2026',
+      start: '2026-12-19',
+      end: '2026-12-23',
+      hours: { start: 8, end: 20 }
+    },
+    {
+      id: 'christmas-closed-2026',
+      start: '2026-12-24',
+      end: '2026-12-26',
+      closed: true,
+      closedLabel: 'Nobody is working December 24, 25, and 26, so those days can’t be booked.'
+    },
+    {
+      id: 'winter-break-away-2026',
+      start: '2026-12-27',
+      end: '2027-01-02',
+      hours: { start: 8, end: 20 },
+      available: ['gabriel'],
+      away: ['ezra', 'owen'],
+      awayLabel: 'Out of town'
+    }
+  ],
+
+  // Special welcome for Jeff Avison only. Matched from the name or email they type.
+  // Preference is saved on their own hire_users doc, not shown to other customers.
+  jeffSpecial: {
+    displayName: 'Jeff Avison',
+    promptAddress: '4404 N Mulberry Ct',
+    parcelId: '88129',
+    address: '4404 N Mulberry Ct',
+    zip: '64116',
+    area: 'Briarcliff West',
+    buildingIndex: 139,
+    lng: -94.597364,
+    lat: 39.174,
+    helperId: 'ezra',
+    ezraRate: 20
+  }
 };
 
 /* ============================================================
@@ -375,25 +471,61 @@ function uniqueIds(ids) {
 function helperCount(draft) { return selectedWorkerIds(draft).length; }
 function selectedWorkers(draft) { return selectedWorkerIds(draft).map(workerById).filter(Boolean); }
 function setSelectedWorkers(ids) {
+  const before = selectedWorkerIds();
   const clean = uniqueIds((ids || []).filter(id => workerById(id)));
   state.draft.workerIds = clean;
   state.draft.workerId = clean[0] || '';
   refreshCrewDraft();
   saveDraft();
+  trackHelperChanges(before, clean);
 }
 function toggleWorker(id) {
   if (!workerById(id)) return;
   const ids = selectedWorkerIds();
-  setSelectedWorkers(ids.includes(id) ? ids.filter(x => x !== id) : ids.concat([id]));
+  if (ids.includes(id)) {
+    setSelectedWorkers(ids.filter(x => x !== id));
+    return;
+  }
+  const day = state.pickedDay || (state.draft.startMs ? selectedDayParts() : null);
+  if (day && workerAwayReason(id, day.year, day.month, day.day)) {
+    state.formErr = (workerById(id).name || 'That helper') + ' is out of town that day. Pick a different day, or book someone who is available.';
+    return;
+  }
+  setSelectedWorkers(ids.concat([id]));
 }
 function selectAllCoveringWorkers() {
-  const list = coveringWorkers(state.draft.location).filter(w => w.covers).map(w => w.id);
+  const day = state.pickedDay || (state.draft.startMs ? selectedDayParts() : null);
+  const list = coveringWorkers(state.draft.location).filter(w => {
+    if (!w.covers) return false;
+    if (day && workerAwayReason(w.id, day.year, day.month, day.day)) return false;
+    return true;
+  }).map(w => w.id);
   setSelectedWorkers(list);
 }
-function helperRateSum(draft) {
-  const ws = selectedWorkers(draft);
-  if (!ws.length) return Number(CONFIG.defaultHourlyRate) || 25;
-  return ws.reduce((s, w) => s + workerRate(w), 0);
+function isJeffCustomer(draft) {
+  if (draft && draft.jeffAvison) return true;
+  if (state.draft && state.draft.jeffAvison) return true;
+  if (state.profile && state.profile.jeffAvison === true) return true;
+  return false;
+}
+function helperRate(w, draft) {
+  const id = typeof w === 'string' ? w : (w && w.id);
+  const worker = typeof w === 'string' ? workerById(w) : w;
+  if (id === 'ezra' && isJeffCustomer(draft)) {
+    const special = Number((CONFIG.jeffSpecial || {}).ezraRate);
+    if (Number.isFinite(special) && special > 0) return special;
+  }
+  return workerRate(worker);
+}
+function helperRateSum(draft, ids) {
+  const list = ids && ids.length ? ids.map(id => workerById(id)).filter(Boolean) : selectedWorkers(draft);
+  if (!list.length) return Number(CONFIG.defaultHourlyRate) || 25;
+  return list.reduce((s, w) => s + helperRate(w, draft), 0);
+}
+function workerRatesMap(ids, draft) {
+  const out = {};
+  (ids || []).forEach(id => { if (id) out[id] = helperRate(id, draft); });
+  return out;
 }
 function requestWorkerIds(req) {
   if (!req) return [];
@@ -696,15 +828,38 @@ function formatDuration(hours, opts) {
   else body = (whole === 1 ? '1 hour ' : whole + ' hours ') + mins + ' min';
   return (opts && opts.approx === false) ? body : ('about ' + body);
 }
-function crewForCount(workHours, n, rateEach) {
+function helpersForCount(n, draft) {
+  const d = draft || state.draft;
+  const want = Math.max(1, Math.round(Number(n) || 1));
+  const selected = selectedWorkerIds(d);
+  const covering = coveringWorkers((d && d.location) || null).filter(w => !d || !d.location || w.covers).map(w => w.id);
+  const order = (CONFIG.workerOrder || []).concat((CONFIG.workers || []).map(w => w.id));
+  const ids = [];
+  const add = id => { if (id && workerById(id) && !ids.includes(id) && ids.length < want) ids.push(id); };
+  selected.slice().sort((a, b) => workerSortIndex(a) - workerSortIndex(b)).forEach(add);
+  covering.forEach(add);
+  order.forEach(add);
+  return ids.slice(0, want);
+}
+function crewForCount(workHours, n, rateEach, draft, ids) {
   const helpers = Math.max(1, Math.round(Number(n) || 1));
   const work = Number(workHours) || 0;
   const factor = crewFactor(helpers);
   const rawHours = work > 0 ? (work / helpers) * factor : 0;
   const crewHours = work > 0 ? roundToQuarterHour(rawHours) : 0;
-  const rate = Number(rateEach) || Number(CONFIG.defaultHourlyRate) || 25;
-  const price = Math.round(crewHours * rate * helpers * 100) / 100;
-  return { helpers, factor, workHours: work, rawHours, crewHours, rate, price };
+  const who = (ids && ids.length) ? ids.slice(0, helpers) : null;
+  let rate, price, rates;
+  if (who && who.length) {
+    const sum = helperRateSum(draft, who);
+    rate = Math.round((sum / who.length) * 100) / 100;
+    price = Math.round(crewHours * sum * 100) / 100;
+    rates = workerRatesMap(who, draft);
+  } else {
+    rate = Number(rateEach) || Number(CONFIG.defaultHourlyRate) || 25;
+    price = Math.round(crewHours * rate * helpers * 100) / 100;
+    rates = null;
+  }
+  return { helpers, factor, workHours: work, rawHours, crewHours, rate, price, rates, workerIds: who || [] };
 }
 function workHoursFromDraft(draft) {
   const est = yardEstimate(draft);
@@ -714,8 +869,9 @@ function crewEstimate(draft, n) {
   const d = draft || state.draft;
   const helpers = n != null ? n : Math.max(1, helperCount(d) || 1);
   const est = yardEstimate(d);
-  const rate = Number(CONFIG.defaultHourlyRate) || 25;
-  return Object.assign(crewForCount(est.hoursMid || 0, helpers, rate), {
+  const ids = n != null ? helpersForCount(helpers, d) : selectedWorkerIds(d);
+  const rateFallback = Number(CONFIG.defaultHourlyRate) || 25;
+  return Object.assign(crewForCount(est.hoursMid || 0, helpers, rateFallback, d, ids.length ? ids : helpersForCount(helpers, d)), {
     hoursMin: est.hoursMin || 0,
     hoursMax: est.hoursMax || 0,
     work: est.work || 0
@@ -734,7 +890,10 @@ function crewComparison(draft) {
   const rate = Number(CONFIG.defaultHourlyRate) || 25;
   const maxN = maxCrewSize(d);
   const rows = [];
-  for (let n = 1; n <= maxN; n++) rows.push(crewForCount(work, n, rate));
+  for (let n = 1; n <= maxN; n++) {
+    const ids = helpersForCount(n, d);
+    rows.push(crewForCount(work, n, rate, d, ids));
+  }
   return { workHours: work, selected: helperCount(d) || 0, rows };
 }
 function refreshCrewDraft() {
@@ -770,7 +929,7 @@ function renderCrewComparison(opts) {
       <p class="text-xs uppercase tracking-[0.12em] font-semibold ${on ? 'text-teal' : 'text-forest/55'}">${esc(label)}${on ? ' · your pick' : ''}</p>
       <p class="font-display text-xl sm:text-2xl mt-1">${esc(formatDuration(row.crewHours))}</p>
       <p class="text-sm font-semibold tabular-nums mt-1">${money(row.price)}</p>
-      <p class="text-[11px] text-forest/55 mt-1">${moneyShort(row.rate)} × ${esc(formatDuration(row.crewHours, { approx: false }))} × ${row.helpers}</p>
+      <p class="text-[11px] text-forest/55 mt-1">${esc(crewRateBlurb(row))}</p>
     </div>`;
   }).join('');
   return `<div class="${compact ? 'mt-5' : 'mt-5'} rounded-3xl border border-forest/10 bg-paper shadow-card p-4 sm:p-5">
@@ -1145,16 +1304,14 @@ function canBookYmd(y, m, d) {
   const lastMs = wallTimeMs(last.year, last.month, last.day, 12, 0);
   return day <= lastMs + 1;
 }
-function slotsForTeam(y, m, d, hoursNeeded) {
-  const ids = selectedWorkerIds();
-  if (!ids.length) return [];
+function slotsForIds(ids, y, m, d, hoursNeeded) {
+  if (!ids || !ids.length) return [];
   const needed = hoursNeeded || neededHours();
   const step = slotMinutes() / 60;
-  // Intersection of weekly windows
-  const dow = tzParts(wallTimeMs(y, m, d, 12, 0)).weekday;
+  // Intersection of each helper's window that day (weekly hours, or a holiday window).
   let start = -Infinity, end = Infinity;
   for (const id of ids) {
-    const win = workerWeek(id)[dow];
+    const win = dayWindowFor(id, y, m, d);
     if (!win) return [];
     start = Math.max(start, win.start);
     end = Math.min(end, win.end);
@@ -1172,12 +1329,26 @@ function slotsForTeam(y, m, d, hoursNeeded) {
   }
   return out;
 }
+function slotsForTeam(y, m, d, hoursNeeded) {
+  return slotsForIds(selectedWorkerIds(), y, m, d, hoursNeeded);
+}
 function openTeamSlots(y, m, d, hoursNeeded) {
   return slotsForTeam(y, m, d, hoursNeeded).filter(s => s.open);
 }
 function dayAvailability(y, m, d, hoursNeeded) {
   if (!canBookYmd(y, m, d)) return 'past';
-  const all = slotsForTeam(y, m, d, hoursNeeded);
+  if (holidayClosedOn(y, m, d)) return 'closed';
+  const away = awaySelectedOn(y, m, d);
+  const free = bookableWorkerIdsOn(y, m, d);
+  // If some selected helpers are gone but someone can still work, show that open day
+  // (green dot), not a yellow Away stamp. Prefer Gabriel's hours in the winter-break window.
+  let ids = selectedWorkerIds();
+  if (away.length) {
+    if (!free.length) return 'away';
+    const kept = ids.filter(id => away.indexOf(id) < 0);
+    ids = kept.length ? kept : free;
+  }
+  const all = slotsForIds(ids, y, m, d, hoursNeeded);
   if (!all.length) return 'closed';
   if (!all.some(s => s.open)) return 'full';
   return 'open';
@@ -1202,13 +1373,22 @@ function renderMonthCalendar() {
   for (let d = 1; d <= dim; d++) {
     const status = dayAvailability(cal.year, cal.month, d, need);
     const on = sel && sel.year === cal.year && sel.month === cal.month && sel.day === d;
-    const disabled = status === 'past' || status === 'closed';
-    const title = status === 'open' ? 'Times open' : status === 'full' ? 'All times booked' : status === 'closed' ? 'They do not work this day' : 'Past';
+    const closedHoliday = holidayClosedOn(cal.year, cal.month, d);
+    // Days when nobody is working stay tappable so the note can be seen.
+    const disabled = status === 'past' || (status === 'closed' && !closedHoliday);
+    const title = closedHoliday ? holidayClosedLabel(cal.year, cal.month, d)
+      : status === 'open' ? 'Times open'
+      : status === 'full' ? 'All times booked'
+      : status === 'closed' ? 'They do not work this day'
+      : status === 'away' || status === 'away-partial' ? 'No one is available this day'
+      : 'Past';
     cells.push(`<button type="button" data-action="pick-day" data-y="${cal.year}" data-m="${cal.month}" data-d="${d}"
-      class="cal-cell ${on ? 'cal-on' : ''} cal-${status}" ${disabled && !on ? 'disabled' : ''} title="${title}" aria-label="${monthName} ${d}, ${title}">
+      class="cal-cell ${on ? 'cal-on' : ''} cal-${status}" ${disabled && !on ? 'disabled' : ''} title="${esc(title)}" aria-label="${esc(monthName + ' ' + d + ', ' + title)}">
       <span class="cal-num">${d}</span>
       ${status === 'open' ? '<span class="cal-dot" aria-hidden="true"></span>' : ''}
       ${status === 'full' ? '<span class="cal-full">Full</span>' : ''}
+      ${closedHoliday ? '<span class="cal-off-lbl">No one working</span>' : ''}
+      ${status === 'away' || status === 'away-partial' ? '<span class="cal-away-lbl">Away</span>' : ''}
     </button>`);
   }
   const slots = sel ? openTeamSlots(sel.year, sel.month, sel.day, need) : [];
@@ -1218,7 +1398,16 @@ function renderMonthCalendar() {
   let body;
   if (!sel) body = `<p class="text-sm text-forest/70">Pick a day with an open mark.</p>`;
   else if (!canBookYmd(sel.year, sel.month, sel.day)) body = `<p class="text-sm text-forest/70">That day is outside the booking window.</p>`;
-  else if (!all.length) body = `<p class="text-sm text-forest/70">They do not work this day.</p>`;
+  else if (holidayClosedOn(sel.year, sel.month, sel.day)) {
+    // The month note already explains. Do not repeat it under the calendar.
+    body = '';
+  }
+  else if (!all.length) {
+    const away = awaySelectedOn(sel.year, sel.month, sel.day);
+    body = away.length
+      ? `<p class="text-sm text-forest/70">${esc(listAnd(away.map(id => (workerById(id)||{}).name || id)))} ${away.length>1?'are':'is'} gone that day. Only Gabriel can be booked, 8 AM–8 PM. Add him to pick a time.</p>`
+      : `<p class="text-sm text-forest/70">They do not work this day.</p>`;
+  }
   else if (!slots.length) body = `<p class="text-sm text-forest/70">This day is full for the people you picked. Try another day.</p>`;
   else body = `<div class="flex flex-wrap gap-2">
     ${slots.map(s => {
@@ -1242,8 +1431,25 @@ function renderMonthCalendar() {
     <p class="text-xs text-forest/60 mt-3 flex flex-wrap gap-x-4 gap-y-1">
       <span><span class="inline-block h-2 w-2 rounded-full bg-teal align-middle mr-1"></span>Open</span>
       <span>Full = no times left for everyone you picked</span>
+      ${(() => {
+        let showOff = false;
+        for (let d = 1; d <= dim; d++) {
+          if (holidayClosedOn(cal.year, cal.month, d)) { showOff = true; break; }
+        }
+        return showOff ? '<span>No one working = can’t be booked that day</span>' : '';
+      })()}
+      ${(() => {
+        let showAway = false;
+        for (let d = 1; d <= dim; d++) {
+          const st = dayAvailability(cal.year, cal.month, d, need);
+          if (st === 'away' || st === 'away-partial') { showAway = true; break; }
+        }
+        return showAway ? '<span><span class="inline-block h-2 w-2 rounded-full bg-amber-400 align-middle mr-1"></span>Away = no one can work</span>' : '';
+      })()}
     </p>
+    ${customerMonthNotes(cal.year, cal.month, dim).map(t => '<p class="text-sm rounded-xl px-3 py-2 mt-3 bg-amber-50 text-amber-950">' + esc(t) + '</p>').join('')}
     <p class="text-xs text-forest/60 mt-2">${esc(held)} Times are Kansas City (Central Time). Booking with ${esc(names)}.</p>
+    ${state.calMsg ? `<p class="mt-3 text-sm rounded-xl px-3 py-2 ${state.calMsgTone==='warn'?'bg-amber-50 text-amber-950':'bg-mist text-forest'}">${esc(state.calMsg)}</p>` : ''}
     <div class="mt-3">${body}</div>
     ${state.draft.startMs ? `<p class="mt-3 text-sm font-semibold text-forest">Selected: ${esc(state.draft.slotLabel || formatSlot(state.draft.startMs, state.draft.endMs, true))}</p>` : ''}
   </div>`;
@@ -1333,6 +1539,7 @@ let auth = null;
 let unsubMine = null;
 let unsubAdmin = null;
 let unsubAvail = null;
+let unsubCustomers = null;
 let unsubBusy = null;
 let customerMap = null;
 let adminMap = null;
@@ -1367,10 +1574,23 @@ const state = {
   hoursMsg: '',
   hoursTone: '',
   hoursSaving: false,
+  daysOffMonth: null,
+  daysOffArmed: '',
+  daysOffMsg: '',
+  daysOffTone: '',
+  daysOffSaving: false,
   pendingStatus: '',
   finalDraft: null,
   chartRange: 'week',
   selectedId: null,
+  customers: [],
+  customerQuery: '',
+  customersErr: '',
+  customerHouseFocus: null,
+  jeffPromptOpen: false,
+  jeffAnswer: '',
+  calMsg: '',
+  calMsgTone: '',
   searchResults: [],
   geoMsg: '',
   geoErr: '',
@@ -1381,7 +1601,20 @@ const state = {
   bannerTone: 'info',
   previewLock: false,
   bossMode: 'boss',
-  confirmDeleteId: ''
+  confirmDeleteId: '',
+  helperNoteDrafts: {},
+  helperNoteMsg: '',
+  helperNoteSaving: '',
+  helperNoteEditId: '',
+  activityView: 'raw',
+  activityCustomerId: '',
+  activityFocus: null,
+  activityQuiet: false,
+  activityDirty: false,
+  activityStep: 0,
+  activityLastSlot: '',
+  activityFlushTimer: null,
+  activityBound: false
 };
 
 function emptyDraft() {
@@ -1412,7 +1645,9 @@ function emptyDraft() {
     house: null,
     yard: { parts: {}, drawn: null, drawing: [] },
     blockSlots: false,
-    hoursTouched: false
+    hoursTouched: false,
+    jeffAvison: false,
+    helperNote: ''
   };
 }
 function loadDraft() {
@@ -2061,6 +2296,7 @@ function selectHouse(f, meta) {
   } else {
     onPinChosen(lat, lng, { from: meta.from === 'drag' ? 'drag' : 'house', keepHouse: true, fly: false });
   }
+  trackHouseSelected();
 }
 
 function highlightCustomerParcel(f) {
@@ -2137,6 +2373,51 @@ async function onPinChosen(lat, lng, meta) {
   render();
 }
 
+function highlightAdminParcel(f) {
+  const map = adminMap;
+  if (!map || !map.getSource || !map.getSource('hn-parcels')) return;
+  map.removeFeatureState({ source: 'hn-parcels' });
+  map.removeFeatureState({ source: 'hn-buildings' });
+  map.setFilter('hn-lot-selected', ['==', ['id'], f ? f.id : -1]);
+  if (!f) return;
+  map.setFeatureState({ source: 'hn-parcels', id: f.id }, { selected: true });
+  (f.properties.b || []).slice(0, 1).forEach(bi => map.setFeatureState({ source: 'hn-buildings', id: bi }, { selected: true }));
+}
+function parcelForLocation(loc) {
+  if (!loc) return null;
+  if (loc.parcelId && typeof parcelById === 'function') {
+    const byId = parcelById(loc.parcelId);
+    if (byId) return byId;
+  }
+  if (Number.isFinite(Number(loc.lng)) && Number.isFinite(Number(loc.lat))) return parcelAt(loc.lng, loc.lat);
+  return null;
+}
+function focusCustomerHouseOnMap(loc) {
+  if (!loc) return;
+  state.customerHouseFocus = loc;
+  const map = adminMap;
+  const host = document.getElementById('adminMapHost');
+  if (host) host.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  if (!map || !map.getSource || !map.getSource('hn-parcels')) return;
+  const f = parcelForLocation(loc);
+  highlightAdminParcel(f);
+  adminSelectedParcel = f ? f.id : null;
+  adminFitKey = 'focus:' + (loc.parcelId || (loc.lng + ',' + loc.lat));
+  const lng = f && f.properties && f.properties.c ? f.properties.c[0] : loc.lng;
+  const lat = f && f.properties && f.properties.c ? f.properties.c[1] : loc.lat;
+  if (f) {
+    const b = f._bbox || (typeof geomBBox === 'function' ? geomBBox(f.geometry) : null);
+    if (b && isFinite(b[0])) {
+      map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 48, maxZoom: 19, duration: 700 });
+      return;
+    }
+  }
+  if (Number.isFinite(Number(lng)) && Number.isFinite(Number(lat))) {
+    const z = map.getZoom ? map.getZoom() : 13;
+    map.easeTo({ center: [Number(lng), Number(lat)], zoom: z < 16.5 ? 17.5 : z, duration: 650 });
+  }
+}
+
 function initAdminMap() {
   if (typeof maplibregl === 'undefined') return;
   ensureAdminMapEl();
@@ -2171,16 +2452,12 @@ function drawAdminJobs() {
       properties: { id: r.id, sel: r.id === state.selectedId ? 1 : 0, color: (STATUS_META[r.status] || STATUS_META.new).color }
     }))
   });
-  const sel = state.selectedId && state.allRequests.find(r => r.id === state.selectedId);
-  const f = sel && sel.location ? parcelAt(sel.location.lng, sel.location.lat) : null;
+  const focus = state.customerHouseFocus;
+  const sel = state.selectedId && (state.allRequests || []).find(r => r.id === state.selectedId);
+  const f = focus ? parcelForLocation(focus) : (sel && sel.location ? parcelForLocation(sel.location) : null);
+  highlightAdminParcel(f);
   adminSelectedParcel = f ? f.id : null;
-  map.removeFeatureState({ source: 'hn-parcels' });
-  map.removeFeatureState({ source: 'hn-buildings' });
-  map.setFilter('hn-lot-selected', ['==', ['id'], f ? f.id : -1]);
-  if (f) {
-    map.setFeatureState({ source: 'hn-parcels', id: f.id }, { selected: true });
-    (f.properties.b || []).slice(0, 1).forEach(bi => map.setFeatureState({ source: 'hn-buildings', id: bi }, { selected: true }));
-  }
+  if (focus) return;
   const key = rows.map(r => r.id).sort().join('|');
   if (key !== adminFitKey) {
     adminFitKey = key;
@@ -2205,9 +2482,23 @@ function coveringWorkers(loc) {
     return Object.assign({}, w, { miles, covers, skillMatch });
   }).sort((a, b) => {
     if (a.covers !== b.covers) return a.covers ? -1 : 1;
+    const ao = workerSortIndex(a.id);
+    const bo = workerSortIndex(b.id);
+    if (ao !== bo) return ao - bo;
     if (a.skillMatch !== b.skillMatch) return a.skillMatch ? -1 : 1;
     return a.miles - b.miles;
   });
+}
+function workerSortIndex(id) {
+  const order = CONFIG.workerOrder || ['ezra', 'owen', 'gabriel'];
+  const i = order.indexOf(id);
+  return i < 0 ? 100 + String(id || '').charCodeAt(0) : i;
+}
+function recommendedBadge(w) {
+  const rec = w && w.recommended;
+  if (rec === 'most') return '<span class="rec-badge rec-badge-most">Most recommended</span>';
+  if (rec === 'yes') return '<span class="rec-badge">Recommended</span>';
+  return '';
 }
 
 function initFirebase() {
@@ -2257,6 +2548,8 @@ function attachAuth() {
       listenMine();
       if (state.view === 'admin') state.view = 'mine';
     }
+    if (jeffPref() === 'yes') maybeApplyJeffToNewRequest();
+    else maybeAskJeff();
     state.ready = true;
     render();
   });
@@ -2273,6 +2566,7 @@ async function ensureProfile(user) {
     role,
     updatedAt: firebase.firestore.FieldValue.serverTimestamp()
   };
+  if (state.jeffAnswer === 'yes' || state.jeffAnswer === 'no') base.jeffAvison = state.jeffAnswer === 'yes';
   if (!snap.exists) {
     await ref.set(Object.assign({ createdAt: firebase.firestore.FieldValue.serverTimestamp() }, base));
     return Object.assign({ id: user.uid }, base);
@@ -2287,6 +2581,7 @@ async function ensureProfile(user) {
 function stopListeners() {
   if (unsubMine) { unsubMine(); unsubMine = null; }
   if (unsubAdmin) { unsubAdmin(); unsubAdmin = null; }
+  if (unsubCustomers) { unsubCustomers(); unsubCustomers = null; }
 }
 
 function stopPublicListeners() {
@@ -2355,6 +2650,24 @@ function listenAdmin() {
         state.bannerTone = 'warn';
         render();
       }
+    });
+  listenCustomers();
+}
+function listenCustomers() {
+  if (!db || !isBoss() || unsubCustomers) return;
+  unsubCustomers = db.collection('hire_users')
+    .onSnapshot(snap => {
+      state.customers = snap.docs.map(customerFromSnap);
+      state.customersErr = '';
+      if (state.view === 'admin' && state.adminTab === 'customers') render();
+    }, err => {
+      console.warn('customers', err);
+      if (err.code === 'permission-denied') {
+        state.customersErr = 'Could not load the customer list. If you have not pasted the v3 Firestore rules yet, paste them from SETUP.md — those rules already let the boss read hire_users.';
+      } else {
+        state.customersErr = 'Could not load the customer list right now.';
+      }
+      if (state.view === 'admin' && state.adminTab === 'customers') render();
     });
 }
 
@@ -2534,12 +2847,445 @@ function normalizeWeek(src) {
   return week;
 }
 
+// Old site defaults (weekdays 3–7 PM, weekends 9 AM–6 PM). If Firebase still
+// has only these, we use the new code defaults instead, so customers see 4:30–8:30
+// without a Firebase paste. If the boss later saves different hours, those win.
+const LEGACY_DEFAULT_AVAILABILITY = {
+  0: { start: 9, end: 18 },
+  1: { start: 15, end: 19 },
+  2: { start: 15, end: 19 },
+  3: { start: 15, end: 19 },
+  4: { start: 15, end: 19 },
+  5: { start: 15, end: 19 },
+  6: { start: 9, end: 18 }
+};
+function weeksLookTheSame(a, b) {
+  const A = normalizeWeek(a || {});
+  const B = normalizeWeek(b || {});
+  for (let d = 0; d < 7; d++) {
+    const x = A[d], y = B[d];
+    if (!x && !y) continue;
+    if (!x || !y) return false;
+    if (Math.abs(x.start - y.start) > 1e-9 || Math.abs(x.end - y.end) > 1e-9) return false;
+  }
+  return true;
+}
+function isLegacyDefaultWeek(src) {
+  return weeksLookTheSame(src, LEGACY_DEFAULT_AVAILABILITY);
+}
 function workerWeek(workerId) {
   const fs = state.availability && state.availability.byWorker && state.availability.byWorker[workerId];
-  if (fs) return normalizeWeek(fs);
+  if (fs && !isLegacyDefaultWeek(fs)) return normalizeWeek(fs);
   const w = workerById(workerId);
-  if (w && w.availability) return normalizeWeek(w.availability);
+  if (w && w.availability && !isLegacyDefaultWeek(w.availability)) return normalizeWeek(w.availability);
   return defaultWeek();
+}
+function ymdStamp(y, m, d) {
+  return Number(y) * 10000 + Number(m) * 100 + Number(d);
+}
+function parseYmdStamp(str) {
+  const p = String(str || '').split('-').map(Number);
+  if (p.length < 3 || !p[0] || !p[1] || !p[2]) return 0;
+  return ymdStamp(p[0], p[1], p[2]);
+}
+function formatYmdNice(str) {
+  const p = String(str || '').split('-').map(Number);
+  if (p.length < 3) return String(str || '');
+  const dt = new Date(p[0], p[1] - 1, p[2]);
+  return dt.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+}
+function ymdKey(y, m, d) {
+  return String(y) + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+}
+function workerFirst(id) {
+  const w = workerById(id);
+  if (!w || !w.name) return id;
+  return w.name.split(' ')[0];
+}
+function daysOffMap() {
+  const raw = state.availability && state.availability.daysOff;
+  return (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+}
+function daysOffOn(y, m, d) {
+  const rec = daysOffMap()[ymdKey(y, m, d)];
+  if (!rec || typeof rec !== 'object') return null;
+  const known = (CONFIG.workers || []).map(w => w.id);
+  if (rec.mode === 'nobody') return { mode: 'nobody' };
+  const out = (rec.out || rec.away || []).filter(id => known.indexOf(id) >= 0);
+  const uniq = known.filter(id => out.indexOf(id) >= 0);
+  if (rec.mode === 'out' || uniq.length) {
+    if (!uniq.length) return null;
+    if (uniq.length >= known.length) return { mode: 'nobody' };
+    return { mode: 'out', out: uniq };
+  }
+  return null;
+}
+function configHolidayRuleOn(y, m, d) {
+  const t = ymdStamp(y, m, d);
+  const rules = CONFIG.holidaySchedule || [];
+  for (let i = 0; i < rules.length; i++) {
+    const r = rules[i];
+    if (t >= parseYmdStamp(r.start) && t <= parseYmdStamp(r.end)) return r;
+  }
+  return null;
+}
+function holidayRuleOn(y, m, d) {
+  const over = daysOffOn(y, m, d);
+  const base = configHolidayRuleOn(y, m, d);
+  const hours = (base && base.hours) ? base.hours : null;
+  if (!over) return base;
+  if (over.mode === 'nobody') {
+    return {
+      closed: true,
+      closedLabel: 'Nobody is working ' + formatYmdNice(ymdKey(y, m, d)) + ', so that day can’t be booked.',
+      hours,
+      source: 'daysOff'
+    };
+  }
+  if (over.mode === 'out') {
+    const ids = (CONFIG.workers || []).map(w => w.id);
+    return {
+      hours,
+      away: over.out.slice(),
+      available: ids.filter(id => over.out.indexOf(id) < 0),
+      awayLabel: 'Isn’t here',
+      source: 'daysOff'
+    };
+  }
+  return base;
+}
+function holidayClosedOn(y, m, d) {
+  const r = holidayRuleOn(y, m, d);
+  return !!(r && r.closed);
+}
+function holidayClosedLabel(y, m, d) {
+  const r = holidayRuleOn(y, m, d);
+  if (!r || !r.closed) return 'Nobody is working this day, so it can’t be booked.';
+  const over = daysOffOn(y, m, d);
+  if (over) return r.closedLabel || ('Nobody is working ' + formatYmdNice(ymdKey(y, m, d)) + ', so that day can’t be booked.');
+  if (y === 2026 && m === 12 && d >= 24 && d <= 26) {
+    const all = [24, 25, 26].every(day => {
+      if (daysOffOn(2026, 12, day)) return daysOffOn(2026, 12, day).mode === 'nobody';
+      const cfg = configHolidayRuleOn(2026, 12, day);
+      return !!(cfg && cfg.closed);
+    });
+    if (all) return 'Nobody is working December 24, 25, and 26, so those days can’t be booked.';
+  }
+  return r.closedLabel || ('Nobody is working ' + formatYmdNice(ymdKey(y, m, d)) + ', so that day can’t be booked.');
+}
+function workerAwayReason(workerId, y, m, d) {
+  const r = holidayRuleOn(y, m, d);
+  if (!r || r.closed) return '';
+  const away = r.away || [];
+  if (away.indexOf(workerId) >= 0) return r.awayLabel || 'Out of town';
+  if (r.available && r.available.length && r.available.indexOf(workerId) < 0) return r.awayLabel || 'Out of town';
+  return '';
+}
+function dayWindowFor(workerId, y, m, d) {
+  const r = holidayRuleOn(y, m, d);
+  if (r && r.closed) return null;
+  if (workerAwayReason(workerId, y, m, d)) return null;
+  if (r && r.hours) {
+    const start = parseHour(r.hours.start);
+    const end = parseHour(r.hours.end);
+    if (start != null && end != null && end > start) return { start, end };
+  }
+  const week = workerWeek(workerId);
+  const dow = tzParts(wallTimeMs(y, m, d, 12, 0)).weekday;
+  return week[dow] || null;
+}
+function awaySelectedOn(y, m, d, draft) {
+  return selectedWorkerIds(draft).filter(id => workerAwayReason(id, y, m, d));
+}
+function bookableWorkerIdsOn(y, m, d) {
+  return (CONFIG.workers || []).filter(w => dayWindowFor(w.id, y, m, d)).map(w => w.id);
+}
+function upcomingAwayNote(workerId) {
+  const now = tzParts(Date.now());
+  const today = ymdStamp(now.year, now.month, now.day);
+  const marks = [];
+  const map = daysOffMap();
+  Object.keys(map).sort().forEach(key => {
+    if (parseYmdStamp(key) < today) return;
+    const rec = daysOffOn.apply(null, key.split('-').map(Number));
+    if (rec && rec.mode === 'out' && rec.out.indexOf(workerId) >= 0) marks.push(formatYmdNice(key));
+  });
+  if (marks.length) {
+    const name = workerFirst(workerId);
+    if (marks.length === 1) return name + ' isn’t here ' + marks[0] + '.';
+    return name + ' isn’t here ' + marks.slice(0, 3).join(', ') + (marks.length > 3 ? '…' : '.');
+  }
+  const rules = CONFIG.holidaySchedule || [];
+  for (let i = 0; i < rules.length; i++) {
+    const r = rules[i];
+    if (parseYmdStamp(r.end) < today) continue;
+    if (r.closed) continue;
+    const isAway = (r.away || []).indexOf(workerId) >= 0
+      || (r.available && r.available.length && r.available.indexOf(workerId) < 0);
+    if (!isAway) continue;
+    // Skip a CONFIG range if every remaining day in it has a days-off mark (those win).
+    return (r.awayLabel || 'Out of town') + ' ' + formatYmdNice(r.start) + ' through ' + formatYmdNice(r.end);
+  }
+  return '';
+}
+function upcomingClosedNote() {
+  const now = tzParts(Date.now());
+  const today = ymdStamp(now.year, now.month, now.day);
+  const rules = CONFIG.holidaySchedule || [];
+  for (let i = 0; i < rules.length; i++) {
+    const r = rules[i];
+    if (!r.closed) continue;
+    if (parseYmdStamp(r.end) < today) continue;
+    return r.closedLabel || 'Nobody is working December 24, 25, and 26, so those days can’t be booked.';
+  }
+  return '';
+}
+function holidayHoursNote() {
+  const now = tzParts(Date.now());
+  const today = ymdStamp(now.year, now.month, now.day);
+  const rules = CONFIG.holidaySchedule || [];
+  const bits = [];
+  rules.forEach(r => {
+    if (parseYmdStamp(r.end) < today) return;
+    if (r.closed) return;
+    if (r.hours && !(r.away && r.away.length)) {
+      bits.push('From ' + formatYmdNice(r.start) + ' through ' + formatYmdNice(r.end) + ' we are available 8 AM–8 PM every day.');
+    }
+  });
+  return bits[0] || '';
+}
+function daysOffBoxes() {
+  const ids = (CONFIG.workerOrder && CONFIG.workerOrder.length)
+    ? CONFIG.workerOrder.slice()
+    : (CONFIG.workers || []).map(w => w.id);
+  const boxes = [];
+  ids.forEach(id => boxes.push({ id: id, out: [id], nobody: false, clear: false }));
+  for (let i = 0; i < ids.length; i++) {
+    for (let j = i + 1; j < ids.length; j++) {
+      boxes.push({ id: ids[i] + '-' + ids[j], out: [ids[i], ids[j]], nobody: false, clear: false });
+    }
+  }
+  boxes.push({ id: 'nobody', out: ids.slice(), nobody: true, clear: false });
+  boxes.push({ id: 'usual', out: [], nobody: false, clear: true });
+  return boxes;
+}
+function daysOffBoxById(id) {
+  return daysOffBoxes().find(b => b.id === id) || null;
+}
+function daysOffBoxLabel(box) {
+  if (box.clear) return 'Everyone working as usual';
+  if (box.nobody) return 'Nobody will be here';
+  const names = box.out.map(workerFirst);
+  if (names.length === 1) return names[0] + ' won’t be here';
+  return listAnd(names) + ' won’t be here';
+}
+function daysOffBoxHint(box) {
+  if (box.clear) return 'Clears a mark you saved. That day goes back to the usual plan.';
+  if (box.nobody) return 'All three won’t be here. The day can’t be booked.';
+  return '';
+}
+function daysOffCellCaption(y, m, d) {
+  const over = daysOffOn(y, m, d);
+  if (over && over.mode === 'nobody') return { text: 'Nobody', saved: true };
+  if (over && over.mode === 'out') return { text: over.out.map(workerFirst).join(', '), saved: true };
+  const r = configHolidayRuleOn(y, m, d);
+  if (r && r.closed) return { text: 'No one working', saved: false };
+  if (r && r.away && r.away.length) return { text: r.away.map(workerFirst).join(', '), saved: false };
+  return { text: '', saved: false };
+}
+function daysOffSavedMessage(y, m, d, box) {
+  const when = formatYmdNice(ymdKey(y, m, d));
+  if (box.clear) return 'Saved. ' + when + ' is back to the usual plan.';
+  if (box.nobody) return 'Saved. Customers will see nobody is working on ' + when + ', so that day can’t be booked.';
+  const who = listAnd(box.out.map(workerFirst));
+  const verb = box.out.length > 1 ? 'aren’t' : 'isn’t';
+  return 'Saved. Customers will see ' + who + ' ' + verb + ' here on ' + when + '.';
+}
+function daysOffYearRange() {
+  const now = tzParts(Date.now());
+  return { min: now.year - 5, max: now.year + 10 };
+}
+function ensureDaysOffMonth() {
+  if (state.daysOffMonth && state.daysOffMonth.year && state.daysOffMonth.month) return state.daysOffMonth;
+  const now = tzParts(Date.now());
+  state.daysOffMonth = { year: now.year, month: now.month };
+  return state.daysOffMonth;
+}
+function shiftDaysOffMonth(deltaMonths) {
+  const cur = ensureDaysOffMonth();
+  let y = cur.year, m = cur.month + deltaMonths;
+  while (m < 1) { m += 12; y -= 1; }
+  while (m > 12) { m -= 12; y += 1; }
+  const range = daysOffYearRange();
+  if (y < range.min) { y = range.min; m = 1; }
+  if (y > range.max) { y = range.max; m = 12; }
+  state.daysOffMonth = { year: y, month: m };
+}
+function customerMonthNotes(year, month, dim) {
+  const notes = [];
+  const start = ymdStamp(year, month, 1);
+  const end = ymdStamp(year, month, dim);
+  const nobodyKeys = [];
+  const markLines = [];
+  for (let d = 1; d <= dim; d++) {
+    const over = daysOffOn(year, month, d);
+    if (over && over.mode === 'nobody') {
+      nobodyKeys.push(ymdKey(year, month, d));
+    } else if (over && over.mode === 'out') {
+      const who = listAnd(over.out.map(workerFirst));
+      const verb = over.out.length > 1 ? 'aren’t' : 'isn’t';
+      markLines.push(who + ' ' + verb + ' here ' + formatYmdNice(ymdKey(year, month, d)) + '.');
+    } else if (holidayClosedOn(year, month, d)) {
+      nobodyKeys.push(ymdKey(year, month, d));
+    }
+  }
+  if (nobodyKeys.length) {
+    const xmas = ['2026-12-24', '2026-12-25', '2026-12-26'];
+    const onlyXmas = xmas.every(k => nobodyKeys.indexOf(k) >= 0) && nobodyKeys.every(k => xmas.indexOf(k) >= 0);
+    if (onlyXmas) {
+      notes.push('Nobody is working December 24, 25, and 26, so those days can’t be booked.');
+    } else if (nobodyKeys.length === 1) {
+      notes.push('Nobody is working ' + formatYmdNice(nobodyKeys[0]) + ', so that day can’t be booked.');
+    } else {
+      notes.push('Nobody is working ' + nobodyKeys.map(formatYmdNice).join('; ') + ', so those days can’t be booked.');
+    }
+  }
+  markLines.forEach(t => notes.push(t));
+  const rules = CONFIG.holidaySchedule || [];
+  rules.forEach(r => {
+    if (parseYmdStamp(r.end) < start || parseYmdStamp(r.start) > end) return;
+    if (r.closed || !(r.away && r.away.length)) return;
+    let except = [];
+    for (let d = 1; d <= dim; d++) {
+      const t = ymdStamp(year, month, d);
+      if (t < parseYmdStamp(r.start) || t > parseYmdStamp(r.end)) continue;
+      if (daysOffOn(year, month, d)) except.push(formatYmdNice(ymdKey(year, month, d)));
+    }
+    const who = listAnd((r.away || []).map(id => (workerById(id) || {}).name || id));
+    const remain = (CONFIG.workers || []).filter(w => (r.away || []).indexOf(w.id) < 0).map(w => w.name);
+    let line = who + (r.away.length > 1 ? ' are' : ' is') + ' out of town ' + formatYmdNice(r.start) + ' through ' + formatYmdNice(r.end);
+    if (remain.length) line += '. Only ' + listAnd(remain) + ' can be booked those days, 8 AM–8 PM';
+    if (except.length) line += ' (except ' + except.join(', ') + ')';
+    notes.push(line + '.');
+  });
+  return notes;
+}
+async function applyDaysOffBox(y, m, d, box) {
+  if (!box || !y || !m || !d) return;
+  const key = ymdKey(y, m, d);
+  const map = Object.assign({}, daysOffMap());
+  if (box.clear) delete map[key];
+  else if (box.nobody || (box.out && box.out.length >= ((CONFIG.workers || []).length))) map[key] = { mode: 'nobody' };
+  else map[key] = { mode: 'out', out: box.out.slice() };
+  const next = Object.assign({}, state.availability || {}, { daysOff: map });
+  state.daysOffSaving = true;
+  state.daysOffMsg = '';
+  render();
+  try {
+    if (state.previewLock || !db) {
+      state.availability = next;
+      state.daysOffMsg = daysOffSavedMessage(y, m, d, box);
+      state.daysOffTone = '';
+    } else {
+      await db.collection('hire_settings').doc('availability').set({
+        daysOff: map,
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+      }, { merge: true });
+      state.availability = next;
+      state.daysOffMsg = daysOffSavedMessage(y, m, d, box);
+      state.daysOffTone = '';
+    }
+  } catch (err) {
+    state.daysOffTone = 'warn';
+    state.daysOffMsg = (err && err.code === 'permission-denied')
+      ? 'Could not save this day. Work hours already save to this same place in Firebase. If that works for you, try again. If not, the live rules may be blocking the write.'
+      : (err.message || 'Could not save this day.');
+  }
+  state.daysOffSaving = false;
+  state.daysOffArmed = '';
+  render();
+}
+function renderDaysOffEditor() {
+  const cal = ensureDaysOffMonth();
+  const range = daysOffYearRange();
+  const monthName = new Date(cal.year, cal.month - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  const firstDow = tzParts(wallTimeMs(cal.year, cal.month, 1, 12, 0)).weekday;
+  const dim = new Date(Date.UTC(cal.year, cal.month, 0)).getUTCDate();
+  const canPrev = cal.year > range.min || (cal.year === range.min && cal.month > 1);
+  const canNext = cal.year < range.max || (cal.year === range.max && cal.month < 12);
+  const cells = [];
+  for (let i = 0; i < firstDow; i++) cells.push('<div class="cal-cell cal-empty"></div>');
+  for (let d = 1; d <= dim; d++) {
+    const mark = daysOffCellCaption(cal.year, cal.month, d);
+    const over = daysOffOn(cal.year, cal.month, d);
+    const closed = holidayClosedOn(cal.year, cal.month, d);
+    const cls = ['cal-cell', over ? 'cal-off-saved' : '', closed ? 'cal-closed' : ''].filter(Boolean).join(' ');
+    const title = mark.text ? (mark.saved ? mark.text + ' (saved)' : mark.text) : 'Usual plan';
+    cells.push('<button type="button" class="' + cls + '" data-action="days-off-day" data-y="' + cal.year + '" data-m="' + cal.month + '" data-d="' + d + '" title="' + esc(title) + '">'
+      + '<span class="cal-num">' + d + '</span>'
+      + (mark.text ? '<span class="cal-mark ' + (mark.saved ? 'cal-mark-saved' : 'cal-mark-default') + '">' + esc(mark.text) + '</span>' : '')
+      + '</button>');
+  }
+  const years = [];
+  for (let y = range.min; y <= range.max; y++) years.push(y);
+  const months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+  const armed = daysOffBoxById(state.daysOffArmed);
+  const boxes = daysOffBoxes().map(box => {
+    const on = state.daysOffArmed === box.id;
+    return '<button type="button" class="days-off-box' + (box.clear ? ' days-off-box-usual' : '') + (on ? ' armed' : '') + '" draggable="true" data-action="days-off-box" data-box="' + esc(box.id) + '">'
+      + '<span class="block">' + esc(daysOffBoxLabel(box)) + '</span>'
+      + (daysOffBoxHint(box) ? '<span class="block text-xs font-normal text-forest/65 mt-0.5">' + esc(daysOffBoxHint(box)) + '</span>' : '')
+      + '</button>';
+  }).join('');
+  return '<div class="max-w-6xl mx-auto px-4 sm:px-6 py-8 sm:py-10">'
+    + adminTabs()
+    + '<h1 class="font-display text-3xl sm:text-4xl">Days off</h1>'
+    + '<p class="text-forest/70 mt-2 max-w-2xl">If someone will be out, or nobody can work one day, put a mark on that day. Drag a box onto the day. On a phone, tap a box, then tap the day. It saves right away. You can do this for any month or year. A new mark on a day replaces the old one.</p>'
+    + (state.daysOffMsg ? '<p class="mt-4 text-sm rounded-xl px-3 py-2 ' + (state.daysOffTone === 'warn' ? 'bg-amber-50 text-amber-950' : 'bg-mist text-forest') + '">' + esc(state.daysOffMsg) + '</p>' : '')
+    + (armed ? '<p class="mt-3 text-sm font-semibold text-forest">Tap a day to mark it: ' + esc(daysOffBoxLabel(armed)) + '. Tap the box again to cancel.</p>' : '')
+    + '<div class="days-off-layout mt-6">'
+    + '<div>'
+    + '<div class="flex items-center justify-between gap-3 mb-3">'
+    + '<button type="button" class="h-10 w-10 rounded-full border border-forest/15 grid place-items-center disabled:opacity-30" data-action="days-off-prev" ' + (canPrev ? '' : 'disabled') + ' aria-label="Earlier month">'
+    + '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 6 9 12l6 6"/></svg></button>'
+    + '<h2 class="font-display text-xl sm:text-2xl">' + esc(monthName) + '</h2>'
+    + '<button type="button" class="h-10 w-10 rounded-full border border-forest/15 grid place-items-center disabled:opacity-30" data-action="days-off-next" ' + (canNext ? '' : 'disabled') + ' aria-label="Later month">'
+    + '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m9 6 6 6-6 6"/></svg></button>'
+    + '</div>'
+    + '<div class="flex flex-wrap items-center gap-2 mb-3 text-sm">'
+    + '<label class="font-medium">Go to'
+    + '<select name="daysOffMonth" class="ml-2 rounded-xl border border-forest/15 bg-paper px-2 py-1.5">'
+    + months.map((label, i) => '<option value="' + (i + 1) + '"' + (cal.month === i + 1 ? ' selected' : '') + '>' + label + '</option>').join('')
+    + '</select></label>'
+    + '<label>Year <select name="daysOffYear" class="rounded-xl border border-forest/15 bg-paper px-2 py-1.5">'
+    + years.map(y => '<option value="' + y + '"' + (cal.year === y ? ' selected' : '') + '>' + y + '</option>').join('')
+    + '</select></label>'
+    + '</div>'
+    + '<div class="cal-weekdays">' + ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(n => '<div>' + n + '</div>').join('') + '</div>'
+    + '<div class="cal-grid">' + cells.join('') + '</div>'
+    + '<p class="text-xs text-forest/60 mt-3">Saved marks are in sand with a gold edge. Usual plan days (like a holiday already in the site) show in gray. “Everyone working as usual” clears a mark you saved.</p>'
+    + '</div>'
+    + '<div>'
+    + '<p class="text-[11px] uppercase tracking-[0.14em] font-semibold text-teal mb-2">Drop onto a day</p>'
+    + '<div class="days-off-boxes">' + boxes + '</div>'
+    + '</div>'
+    + '</div>'
+    + '</div>';
+}
+function crewRateBlurb(row) {
+  const hours = formatDuration(row.crewHours, { approx: false });
+  const rates = row.rates || {};
+  const ids = row.workerIds || [];
+  const uniq = [];
+  ids.forEach(id => { const r = rates[id]; if (uniq.indexOf(r) < 0) uniq.push(r); });
+  if (uniq.length > 1) {
+    const parts = ids.map(id => {
+      const w = workerById(id);
+      return (w ? w.name.split(' ')[0] : id) + ' ' + moneyShort(rates[id]);
+    });
+    return parts.join(' + ') + ' × ' + hours;
+  }
+  return moneyShort(row.rate) + ' × ' + hours + ' × ' + row.helpers;
 }
 
 function hoursSummary(workerId) {
@@ -2559,6 +3305,17 @@ function hoursSummary(workerId) {
   if (we) bits.push('weekends ' + formatClock(Math.floor(we.start), Math.round((we.start % 1) * 60)).replace(':00', '') + '–' + formatClock(Math.floor(we.end), Math.round((we.end % 1) * 60)).replace(':00', ''));
   else if (weekend.some(Boolean)) bits.push('varies on weekends');
   return bits.join(', ') || 'Hours not set';
+}
+function selectedRateLine(draft) {
+  const ids = selectedWorkerIds(draft);
+  if (!ids.length) return moneyShort(Number(CONFIG.defaultHourlyRate) || 25) + ' an hour each';
+  const rates = ids.map(id => helperRate(id, draft));
+  const same = rates.every(r => r === rates[0]);
+  if (same) return moneyShort(rates[0]) + (ids.length > 1 ? ' an hour each' : ' an hour');
+  return ids.map(id => {
+    const w = workerById(id);
+    return (w ? w.name.split(' ')[0] : id) + ' ' + moneyShort(helperRate(id, draft)) + '/hr';
+  }).join(', ');
 }
 
 function maxHoldHours() { return 8; }
@@ -2598,9 +3355,7 @@ function bookDays() {
 }
 
 function slotsForDay(workerId, y, m, d, hoursNeeded) {
-  const week = workerWeek(workerId);
-  const dow = tzParts(wallTimeMs(y, m, d, 12, 0)).weekday;
-  const win = week[dow];
+  const win = dayWindowFor(workerId, y, m, d);
   if (!win) return [];
   const step = slotMinutes() / 60;
   const needed = hoursNeeded || 1;
@@ -2646,6 +3401,7 @@ function pickSlot(startMs, endMs) {
   state.draft.dateTimeLocal = p.year + '-' + String(p.month).padStart(2, '0') + '-' + String(p.day).padStart(2, '0') + 'T' + hourToClock(p.hour + p.minute / 60);
   state.formErr = '';
   saveDraft();
+  trackTimePicked(startMs, endMs);
 }
 
 function selectedDayParts() {
@@ -2775,16 +3531,17 @@ function renderStep4() {
   const first = people[0];
   const est = yardEstimate(d);
   const ven = first ? workerVenmo(first) : venmoHandle(CONFIG.defaultVenmo);
-  const rate = Number(CONFIG.defaultHourlyRate) || 25;
   const nHelp = Math.max(1, helperCount() || 1);
   const tips = TIP_PERCENTS.map(p => `<button type="button" class="px-3 py-1.5 rounded-full text-sm font-medium ${d.tipMode==='percent' && Number(d.tipPercent)===p ? 'bg-forest text-cream' : 'bg-sand hover:bg-sand'}" data-action="tip-percent" data-p="${p}">${p === 0 ? 'No tip' : p + '%'}</button>`).join('');
   const hourBtns = HOUR_CHOICES.map(h => `<button type="button" class="px-3 py-1.5 rounded-full text-sm font-medium ${Number(d.hours)===h ? 'bg-forest text-cream' : 'bg-sand'}" data-action="pick-hours" data-h="${h}">${esc(formatDuration(h, { approx: false }))}</button>`).join('');
   const photos = people.map(w => photoEl(w, 'h-12 w-12')).join('');
   const crew = crewEstimate(d);
   const sugCrew = crew.price || 0;
+  const rate = crew.rate || Number(CONFIG.defaultHourlyRate) || 25;
+  const rateLine = selectedRateLine(d);
   const estLine = est.work >= 1 && est.hoursMid
-    ? ('This is ' + formatDuration(est.hoursMid, { approx: false }) + ' of work in total. With ' + (nHelp === 1 ? '1 helper' : nHelp + ' helpers') + ' the visit is ' + formatDuration(crew.crewHours) + ' and about ' + money(crew.price) + ' (' + moneyShort(rate) + ' × visit time × ' + nHelp + '). The boss can set the final price.')
-    : ('Estimates are ' + moneyShort(rate) + ' an hour times the visit time times how many helpers you pick. The boss can set the final price.');
+    ? ('This is ' + formatDuration(est.hoursMid, { approx: false }) + ' of work in total. With ' + (nHelp === 1 ? '1 helper' : nHelp + ' helpers') + ' the visit is ' + formatDuration(crew.crewHours) + ' and about ' + money(crew.price) + ' (' + rateLine + '). The boss can set the final price.')
+    : ('Estimates are ' + rateLine + ' times the visit time. The boss can set the final price.');
   return `<section>
     <h1 class="font-display text-3xl">When should they come?</h1>
     <p class="text-forest/70 mt-2">${people.length ? 'Pick a day, then an open time with ' + esc(names) + '. A slot has to be free for every person you picked.' : 'Pick who should come, then choose a time.'}</p>
@@ -2803,7 +3560,7 @@ function renderStep4() {
       </button>
       <button type="button" class="text-left rounded-2xl border ${d.payType==='hour'?'border-forest ring-2 ring-forest/20 bg-paper':'border-forest/15 bg-paper'} p-4" data-action="pay-type" data-type="hour">
         <span class="font-semibold">By the hour</span>
-        <span class="block text-sm text-forest/70 mt-1">${moneyShort(rate)} an hour per helper × the hours you expect${nHelp > 1 ? ' × ' + nHelp + ' helpers' : ''}.</span>
+        <span class="block text-sm text-forest/70 mt-1">${esc(rateLine)} × the hours you expect.</span>
       </button>
     </div>
 
@@ -2859,6 +3616,7 @@ function renderStep4() {
         <input name="phone" type="tel" autocomplete="tel" class="mt-1 w-full rounded-xl border border-forest/15 bg-paper px-3.5 py-2.5" value="${esc(d.phone)}" />
       </label>
     </div>
+    ${renderHelperNoteBox(d)}
     ${d.startMs && (Number(d.price) || 0) >= 1 && d.payMethod ? `<div class="mt-6 rounded-2xl border border-forest/10 bg-paper p-4 text-sm">
       <p class="text-[11px] uppercase tracking-[0.14em] font-semibold text-teal">Review before you send</p>
       <p class="mt-1 font-semibold">${esc(d.slotLabel || formatSlot(d.startMs, d.endMs, true))}</p>
@@ -2878,7 +3636,7 @@ function renderStep4() {
 
 function adminTabs() {
   const tab = state.adminTab || 'overview';
-  const items = [['overview','Overview'],['upcoming','Upcoming jobs'],['hours','Work hours']];
+  const items = [['overview','Overview'],['upcoming','Upcoming jobs'],['hours','Work hours'],['daysoff','Days off'],['customers','Customers']];
   return `<div class="flex flex-wrap gap-2 mb-6">
     ${items.map(([id, label]) => `<button type="button" class="px-4 py-2 rounded-full text-sm font-semibold ${tab===id?'bg-forest text-cream':'bg-paper border border-forest/10 hover:bg-sand/60'}" data-action="admin-tab" data-tab="${id}">${label}</button>`).join('')}
   </div>`;
@@ -2937,6 +3695,7 @@ function renderUpcoming() {
         </div>
       </section>`).join('')}
     ${state.selectedId ? renderAdminDetail(state.allRequests.find(r => r.id === state.selectedId) || null) : ''}
+    ${state.activityCustomerId ? renderActivityPanel(customerById(state.activityCustomerId) || { id: state.activityCustomerId, name: 'Customer', activityLog: [] }) : ''}
   </div>`;
 }
 
@@ -2953,7 +3712,7 @@ function ensureHoursDraft() {
     const week = workerWeek(w.id);
     const row = {};
     for (let d = 0; d < 7; d++) {
-      row[d] = week[d] ? { start: hourToClock(week[d].start), end: hourToClock(week[d].end), closed: false } : { start: '15:00', end: '19:00', closed: true };
+      row[d] = week[d] ? { start: hourToClock(week[d].start), end: hourToClock(week[d].end), closed: false } : { start: '16:30', end: '20:30', closed: true };
     }
     byWorker[w.id] = row;
   });
@@ -2995,7 +3754,7 @@ function renderHoursEditor() {
   return `<div class="max-w-6xl mx-auto px-4 sm:px-6 py-8 sm:py-10">
     <p class="text-xs uppercase tracking-[0.18em] text-teal font-semibold">Boss dashboard</p>
     <h1 class="font-display text-3xl sm:text-4xl mt-1">Work hours</h1>
-    <p class="text-sm text-forest/70 mt-2 max-w-2xl">These hours are what customers see when they pick a time. Times are Kansas City (Central Time). The usual default is weekdays 3–7 PM and weekends 9 AM–6 PM.</p>
+    <p class="text-sm text-forest/70 mt-2 max-w-2xl">These hours are what customers see when they pick a time. Times are Kansas City (Central Time). The usual week is weekdays 4:30–8:30 PM and weekends 8 AM–8 PM. Holiday dates (including who is out of town) are set in the site file, not on this page.</p>
     ${adminTabs()}
     <div class="grid gap-4">${cards}</div>
     <div class="mt-6 flex flex-wrap gap-3 items-center">
@@ -3092,6 +3851,16 @@ function validateStep(step) {
       if (!Number.isFinite(hours) || hours < 0.5) return 'Enter how many hours you expect, at least half an hour.';
       if (hours > 12) return 'That many hours looks too high. Check the number.';
     }
+    const picked = selectedDayParts() || state.pickedDay;
+    if (picked && holidayClosedOn(picked.year, picked.month, picked.day)) {
+      return holidayClosedLabel(picked.year, picked.month, picked.day);
+    }
+    if (d.startMs) {
+      const p = tzParts(d.startMs);
+      if (holidayClosedOn(p.year, p.month, p.day)) {
+        return holidayClosedLabel(p.year, p.month, p.day);
+      }
+    }
     if (!d.startMs || !d.endMs) return 'Pick a date and an open time slot.';
     if (d.startMs < Date.now() - 5 * 60 * 1000) return 'Pick a time that is not in the past.';
     if (!slotStillOk(d)) return 'That time is no longer open. Please pick another slot.';
@@ -3116,6 +3885,7 @@ function goStep(n) {
   if (next === 3 || next === 4) applySuggestedPrice(false);
   if (next === 4 && state.draft.payType === 'hour') syncHourPrice();
   saveDraft();
+  trackStep(next);
   render();
 }
 
@@ -3168,6 +3938,7 @@ async function submitRequest() {
     jobTypes: d.jobTypes.slice(),
     jobTypeLabels: d.jobTypes.map(id => (jobTypeById(id) || {}).label || id),
     jobNote: text(d.jobNote),
+    helperNote: text(clipHelperNote(d.helperNote)),
     location: {
       lat: d.location.lat,
       lng: d.location.lng,
@@ -3185,7 +3956,10 @@ async function submitRequest() {
     tip,
     total: Math.round((price + tip) * 100) / 100,
     payType: d.payType === 'hour' ? 'hour' : 'job',
-    rate: Number(d.rate) || workerRate(worker),
+    rate: (isJeffCustomer(d) && ids.indexOf('ezra') >= 0)
+      ? helperRate('ezra', d)
+      : (ids.length === 1 ? helperRate(ids[0], d) : (Number(d.rate) || helperRate(worker, d))),
+    workerRates: workerRatesMap(ids, d),
     hours: d.payType === 'hour' ? (Number(d.hours) || 0) : (crewEstimate(d).crewHours || 0),
     workHours: crewEstimate(d).workHours || 0,
     crewHours: d.payType === 'hour' ? (Number(d.hours) || crewEstimate(d).crewHours || 0) : (crewEstimate(d).crewHours || 0),
@@ -3251,6 +4025,11 @@ async function submitRequest() {
           startMs: d.startMs, endMs: d.endMs, requestId: id, customerId: state.user.uid
         })));
       }
+      if (text(req.helperNote)) {
+        if (!state.profile) state.profile = {};
+        state.profile.notesByRequest = Object.assign({}, state.profile.notesByRequest || {}, { [id]: { text: req.helperNote, updatedAt: Date.now() } });
+      }
+      recordActivity({ typ: 'sent_request' });
       maybeEmailNotice(req);
       state.selectedId = id;
       state.view = 'confirmation';
@@ -3275,13 +4054,16 @@ async function submitRequest() {
     }
     await batch.commit();
     try {
-      await db.collection('hire_users').doc(state.user.uid).set({
-        name: text(d.name),
-        phone: text(d.phone),
-        email: state.user.email || text(d.email),
-        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-      }, { merge: true });
+      const notePatch = { name: text(d.name), phone: text(d.phone), email: state.user.email || text(d.email), updatedAt: firebase.firestore.FieldValue.serverTimestamp() };
+      if (text(payload.helperNote)) {
+        if (!state.profile) state.profile = {};
+        state.profile.notesByRequest = Object.assign({}, state.profile.notesByRequest || {}, { [ref.id]: { text: payload.helperNote, updatedAt: Date.now() } });
+        notePatch.notesByRequest = state.profile.notesByRequest;
+      }
+      await db.collection('hire_users').doc(state.user.uid).set(notePatch, { merge: true });
     } catch (e) {}
+    recordActivity({ typ: 'sent_request' });
+    flushActivity();
     maybeEmailNotice(Object.assign({ id: ref.id }, payload));
     state.selectedId = ref.id;
     state.view = 'confirmation';
@@ -3640,6 +4422,7 @@ function render() {
       if (!adminMap) return;
       resizeMap(adminMap);
       drawAdminJobs();
+      if (state.adminTab === 'customers' && state.customerHouseFocus) focusCustomerHouseOnMap(state.customerHouseFocus);
     }, 80);
   }
   bindChartTips();
@@ -3650,6 +4433,101 @@ function render() {
   }
 }
 
+
+function looksLikeJeffAvison(name, email) {
+  const nm = ' ' + String(name || '').toLowerCase().replace(/[^a-z]+/g, ' ').trim() + ' ';
+  const local = String(email || '').split('@')[0].toLowerCase();
+  const compact = local.replace(/[^a-z]/g, '');
+  if (/\b(jeff|jeffrey|avison)\b/.test(nm)) return true;
+  if (compact.indexOf('avison') >= 0) return true;
+  if (compact === 'jeff' || compact === 'jeffrey') return true;
+  if (compact === 'javison') return true;
+  return false;
+}
+function jeffIdentity() {
+  const name = (state.profile && state.profile.name) || (state.draft && state.draft.name) || '';
+  const email = (state.user && state.user.email) || (state.profile && state.profile.email) || (state.draft && state.draft.email) || '';
+  return { name, email, match: looksLikeJeffAvison(name, email) };
+}
+function jeffPref() {
+  if (state.profile && state.profile.jeffAvison === true) return 'yes';
+  if (state.profile && state.profile.jeffAvison === false) return 'no';
+  if (state.jeffAnswer === 'yes' || state.jeffAnswer === 'no') return state.jeffAnswer;
+  return '';
+}
+function maybeAskJeff() {
+  if (isBoss() && !bossInCustomerView()) return false;
+  // Only after they are signed in (or just created an account). Never interrupt signup/sign-in.
+  if (!state.user) return false;
+  if (jeffPref()) return false;
+  if (!jeffIdentity().match) return false;
+  if (state.jeffPromptOpen) return true;
+  state.jeffPromptOpen = true;
+  return true;
+}
+async function saveJeffPref(yes) {
+  state.jeffAnswer = yes ? 'yes' : 'no';
+  if (!state.profile) state.profile = {};
+  state.profile.jeffAvison = !!yes;
+  if (state.previewLock || !db || !state.user) return;
+  try {
+    await db.collection('hire_users').doc(state.user.uid).set({
+      jeffAvison: !!yes,
+      updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+    }, { merge: true });
+  } catch (e) { console.warn('jeff pref', e && e.code); }
+}
+function parcelById(id) {
+  if (!briarcliffData || !briarcliffData.parcels) return null;
+  const want = String(id);
+  return (briarcliffData.parcels.features || []).find(f => String((f.properties || {}).i) === want) || null;
+}
+async function applyJeffDefaults() {
+  const cfg = CONFIG.jeffSpecial || {};
+  state.draft.jeffAvison = true;
+  setSelectedWorkers([cfg.helperId || 'ezra']);
+  try { await loadBriarcliff(); } catch (e) {}
+  const f = parcelById(cfg.parcelId);
+  if (f) {
+    const c = (f.properties && f.properties.c) || [cfg.lng, cfg.lat];
+    selectHouse(f, { from: 'tap', tapLng: c[0], tapLat: c[1] });
+  } else {
+    setLocation({
+      lat: cfg.lat, lng: cfg.lng,
+      address: cfg.address, zip: cfg.zip,
+      parcelId: cfg.parcelId, area: cfg.area
+    }, { fly: true, select: true, keepWorker: true });
+    state.draft.house = {
+      parcelId: cfg.parcelId, area: cfg.area, zip: cfg.zip, units: 0,
+      address: cfg.address, street: '', lat: cfg.lat, lng: cfg.lng
+    };
+  }
+  refreshCrewDraft();
+  applySuggestedPrice(true);
+  saveDraft();
+}
+function maybeApplyJeffToNewRequest() {
+  if (jeffPref() !== 'yes') return false;
+  if (state.draft && state.draft.house && state.draft.house.parcelId) return false;
+  applyJeffDefaults();
+  return true;
+}
+function renderJeffPrompt() {
+  if (!state.jeffPromptOpen) return '';
+  const cfg = CONFIG.jeffSpecial || {};
+  return `<div class="jeff-overlay" role="dialog" aria-modal="true" aria-labelledby="jeff-title">
+    <div class="jeff-card bg-paper rounded-3xl shadow-lift p-6 sm:p-7">
+      <p class="text-[11px] uppercase tracking-[0.14em] font-semibold text-teal">Just to confirm</p>
+      <h2 id="jeff-title" class="font-display text-2xl mt-1">Are you ${esc(cfg.displayName || 'Jeff Avison')} at ${esc(cfg.promptAddress || '4404 N Mulberry Ct')}?</h2>
+      <p class="text-sm text-forest/70 mt-2">If yes, we can start your request at that house with Ezra. No is fine — you can pick any house and any helper.</p>
+      <div class="mt-5 flex flex-wrap gap-3">
+        <button type="button" class="px-5 py-3 rounded-full bg-forest text-cream font-semibold text-sm" data-action="jeff-yes">Yes, that’s me</button>
+        <button type="button" class="px-5 py-3 rounded-full border border-forest/15 bg-paper font-semibold text-sm" data-action="jeff-no">No</button>
+      </div>
+    </div>
+  </div>`;
+}
+
 function renderShell() {
   return `
     <div class="min-h-[100dvh] flex flex-col">
@@ -3657,7 +4535,8 @@ function renderShell() {
       ${state.banner ? renderBanner() : ''}
       <main class="flex-1 w-full">${renderMain()}</main>
       ${state.view === 'request' ? '' : renderFooter()}
-    </div>`;
+    </div>
+    ${renderJeffPrompt()}`;
 }
 
 async function saveHours() {
@@ -3679,7 +4558,7 @@ async function saveHours() {
   render();
   try {
     if (state.previewLock || !db) {
-      state.availability = payload;
+      state.availability = Object.assign({}, state.availability || {}, payload);
       state.hoursMsg = 'Saved in this preview. On the live site this is stored in Firebase after you paste the new rules.';
       state.hoursTone = '';
       state.hoursSaving = false;
@@ -3689,7 +4568,7 @@ async function saveHours() {
     await db.collection('hire_settings').doc('availability').set(Object.assign({}, payload, {
       updatedAt: firebase.firestore.FieldValue.serverTimestamp()
     }), { merge: true });
-    state.availability = payload;
+    state.availability = Object.assign({}, state.availability || {}, payload);
     state.hoursMsg = 'Hours saved. Customers will see the new openings.';
     state.hoursTone = '';
   } catch (err) {
@@ -4018,7 +4897,10 @@ function renderStep3() {
     const selected = selectedIds.includes(w.id);
     const dist = helperDistanceLabel(w, loc);
     const ven = workerVenmo(w);
-    const rate = workerRate(w);
+    const rate = helperRate(w);
+    const day = state.pickedDay || (state.draft.startMs ? selectedDayParts() : null);
+    const closedToday = day ? holidayClosedOn(day.year, day.month, day.day) : false;
+    const awayToday = (!day || closedToday) ? '' : workerAwayReason(w.id, day.year, day.month, day.day);
     const placeUrl = loc ? (hasRealHome(w) ? directionsUrl(w.home, loc) : googlePlaceUrl(loc.address, loc.lat, loc.lng)) : '#';
     const placeLbl = hasRealHome(w)
       ? '<span class="sm:hidden">Directions</span><span class="hidden sm:inline">Get directions in Google Maps</span>'
@@ -4028,7 +4910,10 @@ function renderStep3() {
         ${photoEl(w, 'h-16 w-16')}
         <div class="min-w-0 flex-1">
           <div class="flex items-start justify-between gap-2">
-            <h3 class="font-display text-xl">${esc(w.name)}</h3>
+            <div class="min-w-0">
+              <h3 class="font-display text-xl">${esc(w.name)}</h3>
+              ${recommendedBadge(w) ? `<p class="mt-1">${recommendedBadge(w)}</p>` : ''}
+            </div>
             <span class="text-[11px] uppercase tracking-wide px-2 py-0.5 rounded-full ${w.covers ? 'bg-teal/15 text-forest' : 'bg-stone-200 text-stone-700'}">${w.covers ? 'Covers you' : 'Too far'}</span>
           </div>
           <p class="text-sm text-forest/70 mt-1">${esc(w.bio || '')}</p>
@@ -4038,10 +4923,12 @@ function renderStep3() {
       <p class="flex flex-wrap gap-1.5">${(w.skills || []).map(s => `<span class="text-[11px] px-2 py-0.5 rounded-full ${w.skillMatch && (state.draft.jobTypes||[]).length ? 'bg-mist' : 'bg-sand'}">${esc(s)}</span>`).join('')}</p>
       ${!w.skillMatch && (state.draft.jobTypes||[]).length ? `<p class="text-xs text-forest/60">This job is not in their listed skills. You can still ask.</p>` : ''}
       <div class="flex flex-wrap gap-2">
-        <button type="button" ${w.covers ? '' : 'disabled'} class="px-4 py-2 rounded-full text-sm font-semibold ${selected ? 'bg-forest text-cream' : 'bg-forest/10 text-forest'} disabled:opacity-40" data-action="pick-worker" data-id="${esc(w.id)}">${selected ? 'Selected' : (w.covers ? 'Add ' + esc(w.name) : 'Outside their area')}</button>
+        <button type="button" ${w.covers && !awayToday && !closedToday ? '' : 'disabled'} class="px-4 py-2 rounded-full text-sm font-semibold ${selected ? 'bg-forest text-cream' : 'bg-forest/10 text-forest'} disabled:opacity-40" data-action="pick-worker" data-id="${esc(w.id)}">${selected ? 'Selected' : (closedToday ? 'Not working' : (awayToday ? 'Out of town' : (w.covers ? 'Add ' + esc(w.name) : 'Outside their area')))}</button>
         <a class="px-4 py-2 rounded-full border border-forest/15 text-sm font-semibold" href="${esc(placeUrl)}" target="_blank" rel="noopener">${placeLbl}</a>
       </div>
-      <p class="text-xs text-forest/60">${esc(hoursSummary(w.id))} · ${moneyShort(rate)} an hour</p>
+      <p class="text-xs text-forest/60">${esc(hoursSummary(w.id))} · ${moneyShort(helperRate(w))} an hour${helperRate(w) !== workerRate(w) ? ' for you' : ''}</p>
+      ${upcomingAwayNote(w.id) ? `<p class="text-xs text-amber-900 bg-amber-50 rounded-lg px-2 py-1">${esc(upcomingAwayNote(w.id))}</p>` : ''}
+      ${upcomingClosedNote() ? `<p class="text-xs text-forest/70">${esc(upcomingClosedNote())}</p>` : ''}
       ${ven ? `<p class="text-xs text-forest/60">Venmo: @${esc(ven)}</p>` : ''}
     </article>`;
   }).join('');
@@ -4054,12 +4941,472 @@ function renderStep3() {
       <button type="button" class="px-4 py-2 rounded-full border border-forest/15 bg-paper text-sm font-semibold" data-action="select-all-workers">Select all who cover this house</button>
       ${n ? `<button type="button" class="px-4 py-2 rounded-full border border-forest/15 text-sm font-semibold" data-action="clear-workers">Clear</button>` : ''}
     </div>` : ''}
-    ${n ? `<p class="mt-3 text-sm font-semibold text-forest">${n === 1 ? '1 helper selected' : n + ' helpers selected'} · ${moneyShort(Number(CONFIG.defaultHourlyRate) || 25)} an hour each</p>` : ''}
+    ${n ? `<p class="mt-3 text-sm font-semibold text-forest">${n === 1 ? '1 helper selected' : n + ' helpers selected'} · ${esc(selectedRateLine())}</p>` : ''}
     ${none ? `<p class="mt-4 text-sm bg-amber-50 text-amber-950 rounded-xl px-3 py-2">Nobody in the list covers this place yet. The work area is ${esc(CONFIG.serviceArea.label)}.</p>` : ''}
     <div class="mt-5 grid gap-4">${cards}</div>
     ${renderCrewComparison()}
   </section>`;
 }
+
+/* ===== helper notes + what they looked at (v4e) ===== */
+const HELPER_NOTE_MAX = 800;
+const ACTIVITY_LINGER_SEC = 15;
+const ACTIVITY_MAX = 250;
+const STEP_ACTIVITY_LABEL = {
+  1: 'what they need',
+  2: 'the map',
+  3: 'who to hire',
+  4: 'time and pay'
+};
+
+function helperNoteText(req) {
+  if (!req) return '';
+  const cid = req.customerId;
+  let later = '';
+  const maps = [];
+  if (state.profile && ((state.profile.id || (state.user && state.user.uid)) === cid) && state.profile.notesByRequest) {
+    maps.push(state.profile.notesByRequest);
+  }
+  const crow = (state.customers || []).find(c => c.id === cid);
+  if (crow && crow.notesByRequest) maps.push(crow.notesByRequest);
+  for (let i = 0; i < maps.length; i++) {
+    const rec = maps[i][req.id] || maps[i][String(req.id)];
+    if (!rec) continue;
+    const t = text(typeof rec === 'string' ? rec : (rec.text || ''));
+    if (t) { later = t; break; }
+  }
+  return later || text(req.helperNote);
+}
+function canEditHelperNote(req) {
+  const st = req && req.status;
+  return st === 'new' || st === 'accepted';
+}
+function clipHelperNote(value) {
+  return String(value || '').slice(0, HELPER_NOTE_MAX);
+}
+async function saveHelperNote(reqId, raw) {
+  const note = text(clipHelperNote(raw));
+  const rec = { text: note, updatedAt: Date.now() };
+  if (!state.profile) state.profile = {};
+  const map = Object.assign({}, state.profile.notesByRequest || {});
+  if (note) map[reqId] = rec;
+  else delete map[reqId];
+  state.profile.notesByRequest = map;
+  const row = (state.myRequests || []).find(r => r.id === reqId);
+  if (row) row.helperNote = note;
+  const crow = (state.customers || []).find(c => state.user && c.id === state.user.uid);
+  if (crow) crow.notesByRequest = map;
+  state.helperNoteSaving = reqId;
+  state.helperNoteMsg = '';
+  render();
+  try {
+    if (!state.previewLock && db && state.user && !String(state.user.uid).startsWith('preview')) {
+      const payload = { notesByRequest: map, updatedAt: firebase.firestore.FieldValue.serverTimestamp() };
+      await db.collection('hire_users').doc(state.user.uid).set(payload, { merge: true });
+    }
+    state.helperNoteMsg = 'Saved. The helpers will see this note.';
+    recordActivity({ typ: 'save_note', label: 'a note for the helpers' });
+  } catch (err) {
+    state.helperNoteMsg = (err && err.code === 'permission-denied')
+      ? 'Could not save the note right now.'
+      : (err.message || 'Could not save the note right now.');
+  }
+  state.helperNoteSaving = '';
+  render();
+}
+function renderHelperNoteBox(d) {
+  return `<label class="block mt-6 text-sm font-medium">Leave a note for the helpers <span class="font-normal text-forest/50">(optional)</span>
+      <textarea name="helperNote" rows="3" maxlength="${HELPER_NOTE_MAX}" class="mt-1.5 w-full rounded-2xl border border-forest/15 bg-paper px-3.5 py-3 text-sm" placeholder="For example: the gate is on the left, please don’t ring the doorbell.">${esc(d.helperNote || '')}</textarea>
+    </label>`;
+}
+function renderMineNoteEditor(req) {
+  const note = helperNoteText(req);
+  const draft = (state.helperNoteDrafts && Object.prototype.hasOwnProperty.call(state.helperNoteDrafts, req.id))
+    ? state.helperNoteDrafts[req.id]
+    : note;
+  const can = canEditHelperNote(req);
+  if (!can && !note) return '';
+  if (!can) {
+    return `<div class="mt-3 rounded-xl bg-mist px-3 py-2 text-sm"><p class="text-xs uppercase tracking-[0.14em] font-semibold text-teal">Note for the helpers</p><p class="mt-1">${esc(note)}</p></div>`;
+  }
+  const msg = state.helperNoteSaving === req.id ? '' : (state.helperNoteMsg && state.helperNoteEditId === req.id ? state.helperNoteMsg : '');
+  return `<div class="mt-3">
+      <label class="block text-sm font-medium">Leave a note for the helpers
+        <textarea name="mineHelperNote" data-id="${esc(req.id)}" rows="3" maxlength="${HELPER_NOTE_MAX}" class="mt-1.5 w-full rounded-2xl border border-forest/15 bg-paper px-3.5 py-3 text-sm" placeholder="For example: the gate is on the left, please don’t ring the doorbell.">${esc(draft)}</textarea>
+      </label>
+      <button type="button" class="mt-2 px-4 py-2 rounded-full bg-forest text-cream text-sm font-semibold disabled:opacity-50" data-action="save-helper-note" data-id="${esc(req.id)}" ${state.helperNoteSaving === req.id ? 'disabled' : ''}>${state.helperNoteSaving === req.id ? 'Saving…' : 'Save note'}</button>
+      ${msg ? `<p class="mt-2 text-sm text-forest/80">${esc(msg)}</p>` : ''}
+    </div>`;
+}
+
+function activityAllowed() {
+  if (state.activityQuiet) return false;
+  if (!state.user || !state.user.uid) return false;
+  if (isBoss()) return false;
+  if (state.view === 'auth' || state.view === 'welcome') return false;
+  return true;
+}
+function activityLogOf(customer) {
+  const c = customer || state.profile;
+  const log = (c && (c.activityLog || c.activity)) || [];
+  return Array.isArray(log) ? log.slice() : [];
+}
+function formatDurSec(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  if (s < 60) return s + ' second' + (s === 1 ? '' : 's');
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  if (!r) return m + ' minute' + (m === 1 ? '' : 's');
+  return m + ' minute' + (m === 1 ? '' : 's') + ' ' + r + ' second' + (r === 1 ? '' : 's');
+}
+function formatActivityWhen(ms) {
+  return new Date(ms).toLocaleString('en-US', {
+    timeZone: siteTz(), month: 'short', day: 'numeric', year: 'numeric',
+    hour: 'numeric', minute: '2-digit'
+  });
+}
+function rawActivityLine(ev) {
+  if (!ev) return '';
+  const when = formatActivityWhen(ev.t || Date.now());
+  const label = ev.label || '';
+  const typ = ev.typ || ev.type || '';
+  let body = ev.line || '';
+  if (!body) {
+    if (typ === 'open_map' || (typ === 'open_step' && ev.step === 2)) body = 'opened the map';
+    else if (typ === 'open_step') {
+      const stepName = STEP_ACTIVITY_LABEL[ev.step] || String(label || '').replace(/^the\s+/, '').replace(/\s+step$/, '') || 'next';
+      body = 'opened the “' + stepName + '” step';
+    }
+    else if (typ === 'open_mine') body = 'opened My requests';
+    else if (typ === 'open_request') body = 'opened a new request';
+    else if (typ === 'view_house') body = 'opened ' + (label || 'a house');
+    else if (typ === 'linger_house' || typ === 'linger') body = 'looked at ' + (label || 'a house') + ' for ' + formatDurSec(ev.dur);
+    else if (typ === 'linger_step') body = 'looked at ' + (label || 'a step') + ' for ' + formatDurSec(ev.dur);
+    else if (typ === 'switch_house') body = ev.from ? ('switched from ' + ev.from + ' to ' + (label || 'another house')) : ('switched to ' + (label || 'another house'));
+    else if (typ === 'add_helper') body = 'picked ' + (label || 'a helper');
+    else if (typ === 'remove_helper') body = 'took ' + (label || 'a helper') + ' off';
+    else if (typ === 'pick_time') body = 'picked ' + (label || 'a time');
+    else if (typ === 'change_time') body = ev.from ? ('changed the time from ' + ev.from + ' to ' + (label || 'another time')) : ('changed the time to ' + (label || 'another time'));
+    else if (typ === 'save_note') body = 'saved a note for the helpers';
+    else if (typ === 'sent_request') body = 'sent a request';
+    else if (typ === 'open_view') body = 'opened ' + (label || 'a page');
+    else body = label || typ || 'did something';
+  }
+  return when + ' — ' + body;
+}
+function refineActivity(events) {
+  const list = (events || []).filter(Boolean);
+  if (!list.length) {
+    return {
+      story: ['There is not enough in this visit to tell a clear story yet.'],
+      tip: ''
+    };
+  }
+  const housesOpened = [];
+  const lingers = [];
+  const houseSwitches = [];
+  const helpersAdded = [];
+  const helpersRemoved = [];
+  const times = [];
+  const timeChanges = [];
+  const steps = [];
+  const extras = [];
+  list.forEach(ev => {
+    const typ = ev.typ || ev.type || '';
+    const label = ev.label || '';
+    if (typ === 'view_house' && label && housesOpened.indexOf(label) < 0) housesOpened.push(label);
+    if ((typ === 'linger_house' || typ === 'linger') && label) lingers.push({ label, dur: ev.dur || 0 });
+    if (typ === 'switch_house') houseSwitches.push({ from: ev.from || '', to: label });
+    if (typ === 'add_helper' && label) helpersAdded.push(label);
+    if (typ === 'remove_helper' && label) helpersRemoved.push(label);
+    if (typ === 'pick_time' && label) times.push(label);
+    if (typ === 'change_time') timeChanges.push({ from: ev.from || '', to: label });
+    if (typ === 'open_map' || (typ === 'open_step' && ev.step === 2)) steps.push('the map');
+    else if (typ === 'open_step' && ev.step) steps.push(STEP_ACTIVITY_LABEL[ev.step] || label);
+    if (typ === 'save_note') extras.push('They saved a note for the helpers.');
+    if (typ === 'sent_request') extras.push('They sent a request.');
+    if (typ === 'open_mine') extras.push('They opened My requests.');
+  });
+  const sentences = [];
+  const used = {};
+  if (steps.indexOf('the map') >= 0 || housesOpened.length || houseSwitches.length || lingers.length) {
+    let s = steps.indexOf('the map') >= 0 ? 'They opened the map' : 'They looked at houses';
+    if (lingers.length) {
+      const long = lingers.slice().sort((a, b) => b.dur - a.dur)[0];
+      s += ' and looked at ' + long.label + ' for ' + formatDurSec(long.dur);
+      used.linger = true;
+    } else if (housesOpened.length) {
+      s += ' and opened ' + housesOpened[0];
+    }
+    s += '.';
+    sentences.push(s);
+  }
+  if (houseSwitches.length) {
+    houseSwitches.forEach(sw => {
+      sentences.push(sw.from
+        ? ('Then they switched from ' + sw.from + ' to ' + sw.to + '.')
+        : ('Then they switched to ' + sw.to + '.'));
+    });
+  }
+  if (helpersAdded.length || helpersRemoved.length) {
+    const bits = [];
+    if (helpersAdded[0]) bits.push('They picked ' + helpersAdded[0]);
+    for (let i = 0; i < helpersRemoved.length; i++) {
+      bits.push('then took ' + helpersRemoved[i] + ' off');
+    }
+    for (let i = 1; i < helpersAdded.length; i++) {
+      bits.push('then picked ' + helpersAdded[i]);
+    }
+    if (bits.length) sentences.push(bits.join(', ') + '.');
+  }
+  if (times.length && !timeChanges.length) {
+    sentences.push('They picked ' + times[0] + '.');
+  }
+  timeChanges.forEach((ch, i) => {
+    if (i === 0 && times[0] && !ch.from) sentences.push('They first picked ' + times[0] + ', then changed the time to ' + ch.to + '.');
+    else if (ch.from) sentences.push('They changed the time from ' + ch.from + ' to ' + ch.to + '.');
+    else sentences.push('They changed the time to ' + ch.to + '.');
+  });
+  extras.forEach(t => { if (sentences.indexOf(t) < 0) sentences.push(t); });
+  if (!sentences.length) {
+    return { story: ['There is not enough in this visit to tell a clear story yet.'], tip: '' };
+  }
+  let tip = '';
+  if (houseSwitches.length && (helpersRemoved.length || helpersAdded.length > 1)) {
+    tip = 'They compared more than one house and changed helpers. A short list of houses they already opened, and a clear reminder of who is picked, might make that easier.';
+  } else if (houseSwitches.length) {
+    tip = 'They compared more than one house. A short list of houses they already opened might make that easier.';
+  } else if (helpersRemoved.length || helpersAdded.length > 1) {
+    tip = 'They changed who they wanted. A short reminder of who is currently picked might help.';
+  } else if (timeChanges.length > 1) {
+    tip = 'They changed the time more than once. Showing the last few times they considered could help.';
+  } else if (lingers.length && lingers[0].dur >= 60) {
+    const long = lingers.slice().sort((a, b) => b.dur - a.dur)[0];
+    tip = 'They spent a long time looking at ' + long.label + '. That house seemed to matter most.';
+  } else {
+    tip = 'There is not a clear change to suggest from this visit.';
+  }
+  return { story: sentences, tip: tip };
+}
+function customerById(id) {
+  return (state.customers || []).find(c => c.id === id) || null;
+}
+function recordActivity(ev) {
+  if (!ev || !activityAllowed()) return;
+  const item = {
+    t: ev.t || Date.now(),
+    typ: ev.typ || ev.type || 'event'
+  };
+  if (ev.label) item.label = String(ev.label).slice(0, 160);
+  if (ev.from) item.from = String(ev.from).slice(0, 160);
+  if (ev.dur != null && Number.isFinite(Number(ev.dur))) item.dur = Math.round(Number(ev.dur));
+  if (ev.step != null) item.step = Number(ev.step);
+  if (ev.id) item.id = String(ev.id).slice(0, 80);
+  if (!state.profile) state.profile = { role: 'customer' };
+  const log = activityLogOf(state.profile);
+  const last = log[log.length - 1];
+  if (last && last.typ === item.typ && last.label === item.label && last.from === item.from && Math.abs((last.t || 0) - item.t) < 800) return;
+  log.push(item);
+  while (log.length > ACTIVITY_MAX) log.shift();
+  state.profile.activityLog = log;
+  state.activityDirty = true;
+  scheduleActivityFlush();
+}
+function closeActivityFocus() {
+  const f = state.activityFocus;
+  if (!f) return;
+  const dur = Math.round((Date.now() - (f.since || Date.now())) / 1000);
+  if (dur >= ACTIVITY_LINGER_SEC) {
+    recordActivity({ typ: f.kind === 'house' ? 'linger_house' : ('linger_' + (f.kind || 'step')), label: f.label, id: f.id, dur: dur, step: f.step });
+  }
+  state.activityFocus = null;
+}
+function setActivityFocus(kind, id, label, extra) {
+  if (!activityAllowed()) return;
+  const f = state.activityFocus;
+  const key = String(id || label || kind);
+  if (f && f.kind === kind && String(f.id) === key) return;
+  const prev = f;
+  closeActivityFocus();
+  if (prev && kind === 'house' && prev.kind === 'house' && String(prev.id) !== key) {
+    recordActivity({ typ: 'switch_house', label: label, from: prev.label, id: key });
+  }
+  state.activityFocus = { kind: kind, id: key, label: label || '', since: Date.now(), step: extra && extra.step };
+  if (kind === 'house' && !(prev && prev.kind === 'house')) {
+    recordActivity({ typ: 'view_house', label: label, id: key });
+  }
+}
+function trackHouseSelected() {
+  const h = state.draft && state.draft.house;
+  if (!h) return;
+  const label = h.address || h.street || (h.parcelId ? ('parcel ' + h.parcelId) : 'a house');
+  setActivityFocus('house', h.parcelId || label, label);
+}
+function trackHelperChanges(before, after) {
+  if (!activityAllowed()) return;
+  const prev = before || [];
+  const next = after || [];
+  prev.forEach(id => {
+    if (next.indexOf(id) < 0) {
+      const w = workerById(id);
+      recordActivity({ typ: 'remove_helper', label: (w && (w.name.split(' ')[0] || w.name)) || id, id: id });
+    }
+  });
+  next.forEach(id => {
+    if (prev.indexOf(id) < 0) {
+      const w = workerById(id);
+      recordActivity({ typ: 'add_helper', label: (w && (w.name.split(' ')[0] || w.name)) || id, id: id });
+    }
+  });
+}
+function trackStep(step) {
+  if (!activityAllowed()) return;
+  if (state.activityStep === step) return;
+  const prev = state.activityStep;
+  if (prev === 2) closeActivityFocus();
+  state.activityStep = step;
+  if (step === 2) recordActivity({ typ: 'open_map', step: 2, label: 'the map' });
+  else recordActivity({ typ: 'open_step', step: step, label: 'the ' + (STEP_ACTIVITY_LABEL[step] || '') + ' step' });
+  setActivityFocus('step', 'step-' + step, STEP_ACTIVITY_LABEL[step] || ('step ' + step), { step: step });
+}
+function trackViewChange(view) {
+  if (!activityAllowed()) return;
+  if (view === 'mine') {
+    closeActivityFocus();
+    recordActivity({ typ: 'open_mine', label: 'My requests' });
+  } else if (view === 'request') {
+    recordActivity({ typ: 'open_request', label: 'a new request' });
+    if (state.step) trackStep(state.step);
+  }
+}
+function trackTimePicked(startMs, endMs) {
+  if (!activityAllowed() || !startMs) return;
+  const label = formatSlot(startMs, endMs, true);
+  const prev = state.activityLastSlot;
+  if (prev && prev !== label) recordActivity({ typ: 'change_time', label: label, from: prev });
+  else if (!prev) recordActivity({ typ: 'pick_time', label: label });
+  state.activityLastSlot = label;
+}
+function scheduleActivityFlush() {
+  if (state.previewLock || !db) return;
+  if (state.activityFlushTimer) return;
+  state.activityFlushTimer = setTimeout(() => {
+    state.activityFlushTimer = null;
+    flushActivity();
+  }, 2000);
+}
+async function flushActivity() {
+  if (state.previewLock || !db || !state.user || !state.activityDirty) return;
+  if (isBoss()) return;
+  if (String(state.user.uid).startsWith('preview')) return;
+  const log = activityLogOf(state.profile);
+  try {
+    await db.collection('hire_users').doc(state.user.uid).set({
+      activityLog: log,
+      activityUpdatedAt: firebase.firestore.FieldValue.serverTimestamp()
+    }, { merge: true });
+    state.activityDirty = false;
+  } catch (err) {
+    console.warn('activity', err);
+  }
+}
+function bindActivityFlush() {
+  if (state.activityBound) return;
+  state.activityBound = true;
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      closeActivityFocus();
+      flushActivity();
+    }
+  });
+  window.addEventListener('pagehide', () => { closeActivityFocus(); flushActivity(); });
+}
+function renderActivityPanel(customer) {
+  if (!customer) return '';
+  const log = activityLogOf(customer).sort((a, b) => (a.t || 0) - (b.t || 0));
+  const mode = state.activityView === 'refined' ? 'refined' : 'raw';
+  const refined = refineActivity(log);
+  const isTest = !!(customer.testActivity || customer.role === 'admin');
+  let body;
+  if (mode === 'raw') {
+    body = log.length
+      ? `<ol class="mt-3 space-y-2 text-sm">${log.map(ev => `<li>${esc(rawActivityLine(ev))}</li>`).join('')}</ol>`
+      : '<p class="mt-3 text-sm text-forest/70">No visit history yet.</p>';
+  } else {
+    body = `<div class="mt-3 space-y-2 text-sm">${refined.story.map(s => `<p>${esc(s)}</p>`).join('')}</div>`
+      + (refined.tip ? `<div class="mt-4 rounded-xl bg-mist px-3 py-2 text-sm"><p class="text-xs uppercase tracking-[0.14em] font-semibold text-teal">How this could be better</p><p class="mt-1">${esc(refined.tip)}</p></div>` : '');
+  }
+  return `<div class="fixed inset-0 z-[820]">
+    <button type="button" class="absolute inset-0 bg-ink/40" data-action="activity-close" aria-label="Close what they looked at"></button>
+    <aside class="absolute right-0 top-0 bottom-0 w-full max-w-md bg-cream shadow-lift overflow-y-auto">
+      <div class="p-6 sm:p-7">
+        <div class="flex items-start justify-between gap-3">
+          <div>
+            <p class="text-xs uppercase tracking-[0.16em] text-teal font-semibold">What they looked at</p>
+            <h2 class="font-display text-2xl mt-1">${esc(customer.name || 'Customer')}</h2>
+            ${isTest ? '<p class="mt-2"><span class="test-badge">TEST</span> <span class="text-sm text-forest/70">Boss or test browsing is kept separate from real customers.</span></p>' : ''}
+          </div>
+          <button type="button" class="px-3 py-1.5 rounded-full border border-forest/15 text-sm" data-action="activity-close">Close</button>
+        </div>
+        <div class="mt-4 flex flex-wrap gap-2">
+          <button type="button" class="px-4 py-1.5 rounded-full text-sm font-semibold ${mode==='raw'?'bg-forest text-cream':'bg-paper border border-forest/10'}" data-action="activity-view" data-mode="raw">Raw</button>
+          <button type="button" class="px-4 py-1.5 rounded-full text-sm font-semibold ${mode==='refined'?'bg-forest text-cream':'bg-paper border border-forest/10'}" data-action="activity-view" data-mode="refined">Refined</button>
+        </div>
+        <p class="mt-3 text-sm text-forest/70">${mode === 'raw' ? 'This is exactly what happened, in order, with times.' : 'A clearer telling of the same visit. It does not add events that are not in the raw list.'}</p>
+        ${body}
+      </div>
+    </aside>
+  </div>`;
+}
+function samplePreviewActivity() {
+  const day = Date.parse('2026-11-30T16:10:00-06:00');
+  const alexHouses = { a: '4404 N Mulberry Dr', b: '4326 N Mulberry Dr' };
+  return [
+    { t: day + 0, typ: 'open_map', step: 2, label: 'the map' },
+    { t: day + 60 * 1000, typ: 'view_house', label: alexHouses.a, id: '88129' },
+    { t: day + 100 * 1000, typ: 'linger_house', label: alexHouses.a, id: '88129', dur: 40 },
+    { t: day + 102 * 1000, typ: 'switch_house', label: alexHouses.b, from: alexHouses.a, id: '88197' },
+    { t: day + 180 * 1000, typ: 'open_step', step: 3, label: 'the who to hire step' },
+    { t: day + 200 * 1000, typ: 'add_helper', label: 'Gabriel', id: 'gabriel' },
+    { t: day + 260 * 1000, typ: 'remove_helper', label: 'Gabriel', id: 'gabriel' },
+    { t: day + 270 * 1000, typ: 'add_helper', label: 'Ezra', id: 'ezra' },
+    { t: day + 330 * 1000, typ: 'open_step', step: 4, label: 'the time and pay step' },
+    { t: day + 360 * 1000, typ: 'pick_time', label: 'Sat, Dec 19, 10–11 AM' },
+    { t: day + 420 * 1000, typ: 'change_time', label: 'Sat, Dec 19, 11 AM–12 PM', from: 'Sat, Dec 19, 10–11 AM' },
+    { t: day + 480 * 1000, typ: 'save_note', label: 'a note for the helpers' },
+    { t: day + 500 * 1000, typ: 'sent_request' }
+  ];
+}
+function samplePreviewCustomers() {
+  const requests = samplePreviewRequests();
+  const byId = {};
+  requests.forEach(r => {
+    const id = r.customerId || ('preview-' + (r.customerEmail || r.customerName || 'x'));
+    if (r.customerId === 'preview-boss' || r.test) return;
+    if (!byId[id]) {
+      byId[id] = {
+        id: id,
+        name: r.customerName || '',
+        email: r.customerEmail || '',
+        createdAtMs: r.createdAtMs || (Date.now() - 86400000),
+        role: 'customer',
+        notesByRequest: {}
+      };
+    }
+    if (r.helperNote) byId[id].notesByRequest[r.id] = { text: r.helperNote, updatedAt: r.createdAtMs || Date.now() };
+  });
+  const alex = byId['preview-customer'] || {
+    id: 'preview-customer', name: 'Alex Rivera', email: 'alex@example.com',
+    createdAtMs: Date.now() - 5 * 86400000, role: 'customer', notesByRequest: {}
+  };
+  alex.notesByRequest = Object.assign({}, alex.notesByRequest, {
+    p1: { text: 'The gate is on the left. Please don’t ring the doorbell.', updatedAt: Date.now() - 3600000 }
+  });
+  alex.activityLog = samplePreviewActivity();
+  byId['preview-customer'] = alex;
+  return Object.keys(byId).map(k => byId[k]).sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+}
+
 
 function requestCard(req, opts) {
   const admin = opts && opts.admin;
@@ -4078,6 +5425,8 @@ function requestCard(req, opts) {
     <p class="mt-2 font-medium">${money(requestPrice(req))} + ${money(req.tip)} tip = ${money(requestTotal(req))}</p>
     <p class="text-xs text-forest/60">${esc(payTypeLabel(req))}</p>
     <p class="text-xs text-forest/60">${req.payMethod === 'venmo' ? 'Venmo' + (req.venmoHandle ? ' @' + req.venmoHandle : '') : 'Cash'}</p>
+    ${helperNoteText(req) ? `<div class="mt-3 rounded-xl bg-mist px-3 py-2 text-sm"><p class="text-xs uppercase tracking-[0.14em] font-semibold text-teal">Note for the helpers</p><p class="mt-1">${esc(helperNoteText(req))}</p></div>` : ''}
+    ${!admin ? renderMineNoteEditor(req) : ''}
     <div class="mt-3 flex flex-wrap gap-2">
       ${admin ? `<button type="button" class="text-sm underline" data-action="select-request" data-id="${esc(req.id)}">Details</button>` : ''}
       ${!admin && st === 'new' ? `<button type="button" class="text-sm underline" data-action="cancel-request" data-id="${esc(req.id)}">Cancel request</button>` : ''}
@@ -4123,7 +5472,8 @@ function renderConfirmation() {
       ${requestTimeBlurb(req) ? '<p class="mt-2 text-sm text-forest/80">' + esc(requestTimeBlurb(req)) + '</p>' : ''}
       <dl class="mt-5 space-y-2 text-sm">
         <div><dt class="text-forest/60">Job</dt><dd>${esc((req.jobTypeLabels||[]).join(', '))}</dd></div>
-        ${req.jobNote ? `<div><dt class="text-forest/60">Notes</dt><dd>${esc(req.jobNote)}</dd></div>` : ''}
+        ${req.jobNote ? `<div><dt class="text-forest/60">About the job</dt><dd>${esc(req.jobNote)}</dd></div>` : ''}
+        ${helperNoteText(req) ? `<div><dt class="text-forest/60">Note for the helpers</dt><dd>${esc(helperNoteText(req))}</dd></div>` : ''}
         <div><dt class="text-forest/60">When</dt><dd>${esc(fmtWhenReq(req))}</dd></div>
         <div><dt class="text-forest/60">Where</dt><dd>${esc((req.location && req.location.address) || '')}</dd></div>
         <div><dt class="text-forest/60">Pay</dt><dd>${esc(payTypeLabel(req))}<br>${money(requestPrice(req))} + ${money(req.tip)} tip = <strong>${money(requestTotal(req))}</strong> · ${req.payMethod==='venmo' ? 'Venmo' : 'Cash'}</dd></div>
@@ -4141,9 +5491,228 @@ function renderConfirmation() {
   </div>`;
 }
 
+function customerFromSnap(doc) {
+  const d = doc.data() || {};
+  const created = d.createdAt;
+  let createdAtMs = 0;
+  if (created && typeof created.toMillis === 'function') createdAtMs = created.toMillis();
+  else if (typeof created === 'number') createdAtMs = created;
+  else if (d.createdAtMs) createdAtMs = Number(d.createdAtMs) || 0;
+  return {
+    id: doc.id,
+    name: text(d.name),
+    email: text(d.email),
+    phone: text(d.phone),
+    createdAtMs,
+    role: d.role === 'admin' ? 'admin' : 'customer',
+    notesByRequest: d.notesByRequest || {},
+    activityLog: Array.isArray(d.activityLog) ? d.activityLog : [],
+    activityUpdatedAt: d.activityUpdatedAt || null,
+    testActivityLog: Array.isArray(d.testActivityLog) ? d.testActivityLog : [],
+    jeffAvison: !!d.jeffAvison
+  };
+}
+function requestsForCustomer(c) {
+  return (state.allRequests || []).filter(r =>
+    (c.id && r.customerId === c.id) || (c.email && lower(r.customerEmail) === lower(c.email))
+  ).sort((a, b) => (b.createdAtMs || b.startMs || 0) - (a.createdAtMs || a.startMs || 0));
+}
+function customerRequestCount(c) { return customerBookingStats(c).realN; }
+
+function customerBookingStats(c) {
+  const all = requestsForCustomer(c);
+  const real = all.filter(r => !isTestReq(r));
+  const testN = all.length - real.length;
+  const donePaid = real.filter(r => isCounted(r.status) && !isExcludedReq(r));
+  return { all: all, real: real, realN: real.length, testN: testN, donePaidN: donePaid.length };
+}
+function bookingCountPhrase(stats) {
+  const n = stats.realN;
+  const parts = [];
+  if (n === 0 && !stats.testN) return 'No requests yet.';
+  if (n === 0) parts.push('No regular requests yet.');
+  else parts.push(n === 1 ? 'Booked 1 time.' : 'Booked ' + n + ' times.');
+  if (n > 0) {
+    if (stats.donePaidN === 0) parts.push('None are marked Done or Paid.');
+    else if (stats.donePaidN === 1) parts.push('1 is marked Done or Paid.');
+    else parts.push(stats.donePaidN + ' are marked Done or Paid.');
+  }
+  if (stats.testN === 1) parts.push('There is 1 TEST booking that does not count.');
+  else if (stats.testN > 1) parts.push('There are ' + stats.testN + ' TEST bookings that do not count.');
+  return parts.join(' ');
+}
+function formatRequestDate(req) {
+  const ms = requestStartMs(req) || req.createdAtMs || 0;
+  if (!ms) return fmtWhenReq(req);
+  return new Date(ms).toLocaleDateString('en-US', { timeZone: siteTz(), weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+}
+function customerRecordForRequest(req) {
+  if (!req) return null;
+  const existing = (state.customers || []).find(c =>
+    (req.customerId && c.id === req.customerId) || (req.customerEmail && lower(c.email) === lower(req.customerEmail))
+  );
+  if (existing) {
+    return Object.assign({}, existing, {
+      name: existing.name || req.customerName || '',
+      email: existing.email || req.customerEmail || '',
+      phone: existing.phone || req.customerPhone || ''
+    });
+  }
+  return {
+    id: req.customerId || '',
+    name: req.customerName || '',
+    email: req.customerEmail || '',
+    phone: req.customerPhone || '',
+    role: 'customer'
+  };
+}
+function renderHouseFacts(c) {
+  const houses = customerHouses(c);
+  const latest = houses[0];
+  const earlier = houses.slice(1);
+  if (!latest) return `<p class="text-sm text-forest/70">No house picked yet</p>`;
+  let html = `<div>
+      <p class="text-sm font-medium text-forest">${esc(latest.address || 'Pinned house')}</p>
+      ${latest.area || latest.zip ? `<p class="text-sm text-forest/70">${esc([latest.area, latest.zip].filter(Boolean).join(' · '))}</p>` : ''}
+      ${showHouseBtn(latest, 'Show on map')}
+    </div>`;
+  if (earlier.length) {
+    html += `<div class="mt-3 pt-3 border-t border-forest/10">
+          <p class="text-xs uppercase tracking-wide text-forest/50 font-semibold">Earlier houses</p>
+          <ul class="mt-1.5 grid gap-2">${earlier.map(h => `<li>
+            <p class="text-sm font-medium text-forest">${esc(h.address || 'Pinned house')}</p>
+            ${h.area || h.zip ? `<p class="text-xs text-forest/70">${esc([h.area, h.zip].filter(Boolean).join(' · '))}</p>` : ''}
+            ${showHouseBtn(h, 'Show this house on the map')}
+          </li>`).join('')}</ul>
+        </div>`;
+  }
+  return html;
+}
+function renderCustomerRequestList(c) {
+  const rows = requestsForCustomer(c);
+  if (!rows.length) return '';
+  return `<div class="mt-3">
+      <p class="text-xs uppercase tracking-[0.14em] font-semibold text-teal">Requests</p>
+      <ul class="mt-1.5 grid gap-1.5 text-sm">${rows.map(r => {
+        const jobs = (r.jobTypeLabels || (r.jobTypes || []).map(id => (jobTypeById(id) || {}).label)).filter(Boolean).join(', ') || 'Job';
+        const when = fmtWhenReq(r);
+        const st = isTestReq(r) ? 'TEST, not counted' : statusLabel(r.status);
+        const badge = isTestReq(r) ? '<span class="test-badge mr-1">TEST</span>' : '';
+        return `<li class="leading-snug">${badge}${esc(when)} · ${esc(jobs)} · ${esc(st)}</li>`;
+      }).join('')}</ul>
+    </div>`;
+}
+function renderCustomerFacts(c, opts) {
+  opts = opts || {};
+  if (!c) return '';
+  const stats = customerBookingStats(c);
+  const compact = !!opts.compact;
+  return `<div class="${compact ? '' : 'mt-2'}">
+      <p class="font-semibold">${esc(c.name || 'No name yet')}${c.role === 'admin' ? ' <span class="text-[10px] uppercase tracking-wide text-teal font-bold">Boss</span>' : ''}</p>
+      <p class="text-sm text-forest/70 break-all">${esc(c.email || 'No email')}</p>
+      ${c.phone ? `<p class="text-sm text-forest/70">${esc(c.phone)}</p>` : ''}
+      <div class="mt-2">${renderHouseFacts(c)}</div>
+      <p class="mt-2 text-sm text-forest/80">${esc(bookingCountPhrase(stats))}</p>
+      ${c.createdAtMs ? `<p class="text-sm text-forest/70">Signed up ${esc(formatSignedUp(c.createdAtMs))}</p>` : ''}
+      ${renderCustomerRequestList(c)}
+    </div>`;
+}
+
+function houseKey(loc) {
+  if (!loc) return '';
+  if (loc.parcelId) return 'p:' + String(loc.parcelId);
+  if (Number.isFinite(Number(loc.lat)) && Number.isFinite(Number(loc.lng))) {
+    return 'g:' + Number(loc.lat).toFixed(5) + ',' + Number(loc.lng).toFixed(5);
+  }
+  return loc.address ? 'a:' + lower(loc.address) : '';
+}
+function customerHouses(c) {
+  const seen = {};
+  const out = [];
+  requestsForCustomer(c).forEach(r => {
+    const loc = r.location;
+    if (!loc) return;
+    const k = houseKey(loc);
+    if (!k || seen[k]) return;
+    if (!text(loc.address) && !Number.isFinite(Number(loc.lat))) return;
+    seen[k] = 1;
+    out.push({
+      address: text(loc.address),
+      area: text(loc.area),
+      zip: text(loc.zip),
+      parcelId: loc.parcelId ? String(loc.parcelId) : '',
+      lat: Number(loc.lat),
+      lng: Number(loc.lng),
+      requestId: r.id
+    });
+  });
+  return out;
+}
+function formatSignedUp(ms) {
+  if (!ms) return 'Date not saved';
+  return new Date(ms).toLocaleDateString('en-US', { timeZone: siteTz(), month: 'short', day: 'numeric', year: 'numeric' });
+}
+function showHouseBtn(h, label) {
+  if (!h || !Number.isFinite(Number(h.lat)) && !h.parcelId) return '';
+  const on = state.customerHouseFocus && houseKey(state.customerHouseFocus) === houseKey(h);
+  return `<button type="button" class="mt-2 px-3 py-1.5 rounded-full text-sm font-semibold ${on ? 'bg-forest text-cream' : 'border border-forest/15 bg-paper hover:bg-sand/60'}" data-action="show-customer-house" data-lat="${esc(h.lat)}" data-lng="${esc(h.lng)}" data-parcel="${esc(h.parcelId || '')}" data-address="${esc(h.address || '')}" data-area="${esc(h.area || '')}">${esc(label || 'Show on map')}</button>`;
+}
+function renderCustomers() {
+  const q = lower(state.customerQuery || '');
+  const rows = (state.customers || []).filter(c => {
+    if (!q) return true;
+    const houses = customerHouses(c);
+    const hay = [c.name, c.email].concat(houses.map(h => [h.address, h.area, h.zip].join(' '))).join(' ').toLowerCase();
+    return hay.includes(q);
+  }).sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+  const list = rows.map(c => {
+    const notes = requestsForCustomer(c).map(r => helperNoteText(r)).filter(Boolean);
+    const extra = Object.keys(c.notesByRequest || {}).map(id => {
+      const rec = c.notesByRequest[id];
+      return text(typeof rec === 'string' ? rec : (rec && rec.text) || '');
+    }).filter(t => t && notes.indexOf(t) < 0);
+    const allNotes = notes.concat(extra);
+    const noteHtml = allNotes.length
+      ? `<div class="mt-3 rounded-xl bg-mist px-3 py-2 text-sm"><p class="text-xs uppercase tracking-[0.14em] font-semibold text-teal">Note for the helpers</p>${allNotes.map(t => `<p class="mt-1">${esc(t)}</p>`).join('')}</div>`
+      : '';
+    const hasLog = activityLogOf(c).length > 0;
+    return `<li class="bg-paper rounded-2xl border border-forest/10 shadow-card px-4 py-3 sm:px-5">
+      ${renderCustomerFacts(c)}
+      ${noteHtml}
+      <div class="mt-3"><button type="button" class="text-sm underline font-semibold" data-action="activity-open" data-id="${esc(c.id)}">${hasLog ? 'What they looked at' : 'What they looked at (none yet)'}</button></div>
+    </li>`;
+  }).join('');
+  const focus = state.customerHouseFocus;
+  return `<div class="max-w-6xl mx-auto px-4 sm:px-6 py-8 sm:py-10">
+    <p class="text-xs uppercase tracking-[0.18em] text-teal font-semibold">Boss dashboard</p>
+    <h1 class="font-display text-3xl sm:text-4xl mt-1">Customers</h1>
+    <p class="text-sm text-forest/70 mt-2 max-w-2xl">People who have signed up, with their name, email, house, how often they have booked, and their requests. TEST bookings are labeled and do not count as regular or paid jobs. This list never shows a password.</p>
+    ${adminTabs()}
+    <label class="block mt-2 max-w-md text-sm font-medium">Search
+      <input type="search" name="customerQuery" value="${esc(state.customerQuery || '')}" placeholder="Name, email, or address" class="mt-1.5 w-full rounded-2xl border border-forest/15 bg-paper px-3.5 py-2.5 text-sm" />
+    </label>
+    ${state.customersErr ? `<p class="mt-4 text-sm bg-amber-50 text-amber-950 rounded-xl px-3 py-2">${esc(state.customersErr)}</p>` : ''}
+    <div class="mt-6 grid lg:grid-cols-2 gap-6 items-start">
+      <div>
+        ${!rows.length && !state.customersErr ? `<p class="text-sm text-forest/70">${q ? 'No one matches that search.' : 'No customers to show yet.'}</p>` : ''}
+        ${list ? `<ul class="grid gap-3">${list}</ul>` : ''}
+      </div>
+      <div class="lg:sticky lg:top-20">
+        <p class="text-sm font-medium text-forest mb-2">${focus && (focus.address || focus.area) ? 'Showing ' + esc(focus.address || focus.area) + ' on the map' : 'Tap Show on map to jump to that house.'}</p>
+        <div class="rounded-3xl overflow-hidden border border-forest/10 shadow-card bg-mist">
+          <div id="adminMapHost" class="admin-map-h w-full relative z-[1]"></div>
+        </div>
+      </div>
+    </div>
+    ${state.activityCustomerId ? renderActivityPanel(customerById(state.activityCustomerId) || { id: state.activityCustomerId, name: 'Customer', activityLog: [] }) : ''}
+  </div>`;
+}
+
 function renderAdmin() {
   if ((state.adminTab || 'overview') === 'upcoming') return renderUpcoming();
   if (state.adminTab === 'hours') return renderHoursEditor();
+  if (state.adminTab === 'daysoff') return renderDaysOffEditor();
+  if (state.adminTab === 'customers') return renderCustomers();
   const range = state.chartRange || 'week';
   const counted = countedRequests(range);
   const sum = revenueSummary(counted);
@@ -4257,6 +5826,7 @@ function renderAdmin() {
     </div>
 
     ${sel ? renderAdminDetail(sel) : ''}
+    ${state.activityCustomerId ? renderActivityPanel(customerById(state.activityCustomerId) || { id: state.activityCustomerId, name: 'Customer', activityLog: [] }) : ''}
   </div>`;
 }
 
@@ -4426,6 +5996,8 @@ function renderAdminDetail(req) {
             </dd>
           </div>
           <div><dt class="text-forest/55">Job</dt><dd class="mt-0.5">${esc((req.jobTypeLabels||[]).join(', ') || '—')}${req.jobNote ? '<br>' + esc(req.jobNote) : ''}</dd></div>
+          <div><dt class="text-forest/55">Note for the helpers</dt><dd class="mt-0.5">${helperNoteText(req) ? esc(helperNoteText(req)) : '<span class="text-forest/55">No note left.</span>'}</dd></div>
+          <div><dt class="text-forest/55">About this customer</dt><dd class="mt-1">${renderCustomerFacts(customerRecordForRequest(req), { compact: true })}</dd></div>
           <div><dt class="text-forest/55">When</dt><dd class="mt-0.5">${esc(fmtWhenReq(req))}</dd></div>
           <div><dt class="text-forest/55">Where</dt><dd class="mt-0.5">${esc(loc.address || '')}
             ${Number.isFinite(loc.lat) ? `<br><a class="underline" href="${esc(googlePlaceUrl(loc.address && !/^-?\d+\.\d+, /.test(loc.address) ? loc.address : '', loc.lat, loc.lng))}" target="_blank" rel="noopener">Open in Google Maps</a>
@@ -4440,6 +6012,7 @@ function renderAdminDetail(req) {
             ${req.priceFinal != null && req.priceFinal !== req.price ? '<br>Final price was updated by the boss.' : ''}
           </dd></div>
         </dl>
+        ${req.customerId ? `<div class="mt-5"><button type="button" class="px-4 py-2 rounded-full border border-forest/15 bg-paper text-sm font-semibold" data-action="activity-open" data-id="${esc(req.customerId)}">What they looked at</button></div>` : ''}
         ${renderFinalAmountForm(req)}
         <div class="mt-6 rounded-2xl border border-forest/15 bg-paper p-4">
           <p class="text-sm font-semibold">Fix a mistake</p>
@@ -4477,12 +6050,17 @@ async function onClick(ev) {
         if (state.user && !state.draft.name) state.draft.name = (state.profile && state.profile.name) || '';
         if (state.user && !state.draft.email) state.draft.email = state.user.email || '';
         if (state.user && !state.draft.phone) state.draft.phone = (state.profile && state.profile.phone) || '';
+        maybeApplyJeffToNewRequest();
+        maybeAskJeff();
+        render();
         return;
       } else {
         state.view = 'request';
         if (state.user && !state.draft.name) state.draft.name = (state.profile && state.profile.name) || '';
         if (state.user && !state.draft.email) state.draft.email = state.user.email || '';
         if (state.user && !state.draft.phone) state.draft.phone = (state.profile && state.profile.phone) || '';
+        maybeApplyJeffToNewRequest();
+        maybeAskJeff();
       }
     } else if (view === 'mine') {
       state.view = state.user ? ((isBoss() && !bossInCustomerView()) ? 'admin' : 'mine') : 'auth';
@@ -4495,6 +6073,7 @@ async function onClick(ev) {
     } else {
       state.view = 'welcome';
     }
+    if (view === 'mine' || view === 'request') trackViewChange(state.view);
     render();
     return;
   }
@@ -4520,13 +6099,78 @@ async function onClick(ev) {
   }
   if (action === 'admin-tab') {
     state.adminTab = btn.getAttribute('data-tab') || 'overview';
-    state.selectedId = state.adminTab === 'hours' ? null : state.selectedId;
+    state.selectedId = (state.adminTab === 'hours' || state.adminTab === 'daysoff' || state.adminTab === 'customers') ? null : state.selectedId;
+    if (state.adminTab !== 'customers') state.customerHouseFocus = null;
     if (state.adminTab === 'hours') { state.hoursDraft = null; state.hoursMsg = ''; }
     render();
     return;
   }
+  if (action === 'days-off-prev') { shiftDaysOffMonth(-1); render(); return; }
+  if (action === 'days-off-next') { shiftDaysOffMonth(1); render(); return; }
+  if (action === 'days-off-box') {
+    const id = btn.getAttribute('data-box') || '';
+    state.daysOffArmed = state.daysOffArmed === id ? '' : id;
+    state.daysOffMsg = '';
+    render();
+    return;
+  }
+  if (action === 'days-off-day') {
+    const y = Number(btn.getAttribute('data-y'));
+    const m = Number(btn.getAttribute('data-m'));
+    const d = Number(btn.getAttribute('data-d'));
+    const box = daysOffBoxById(state.daysOffArmed);
+    if (!box) {
+      state.daysOffMsg = 'First drag a box onto this day, or tap a box and then tap the day.';
+      state.daysOffTone = '';
+      render();
+      return;
+    }
+    applyDaysOffBox(y, m, d, box);
+    return;
+  }
   if (action === 'pick-day') {
-    state.pickedDay = { year: Number(btn.getAttribute('data-y')), month: Number(btn.getAttribute('data-m')), day: Number(btn.getAttribute('data-d')) };
+    const y = Number(btn.getAttribute('data-y'));
+    const m = Number(btn.getAttribute('data-m'));
+    const d = Number(btn.getAttribute('data-d'));
+    state.pickedDay = { year: y, month: m, day: d };
+    if (holidayClosedOn(y, m, d)) {
+      // Month note already says nobody is working those days. Don't repeat it as a second banner.
+      state.calMsg = '';
+      state.calMsgTone = '';
+      state.draft.startMs = 0;
+      state.draft.endMs = 0;
+      state.draft.slotLabel = '';
+      render();
+      return;
+    }
+    const away = awaySelectedOn(y, m, d);
+    if (away.length) {
+      let kept = selectedWorkerIds().filter(id => away.indexOf(id) < 0);
+      if (!kept.length) {
+        const free = bookableWorkerIdsOn(y, m, d);
+        kept = free.length ? free : ['gabriel'];
+      }
+      setSelectedWorkers(kept);
+      const names = listAnd(away.map(id => (workerById(id) || {}).name || id));
+      const still = kept.map(id => (workerById(id) || {}).name || id);
+      const over = daysOffOn(y, m, d);
+      const when = formatYmdNice(ymdKey(y, m, d));
+      if (over && over.mode === 'out') {
+        const firsts = listAnd(away.map(workerFirst));
+        const verb = away.length > 1 ? 'aren’t' : 'isn’t';
+        state.calMsg = firsts + ' ' + verb + ' here ' + when + ', so we took them off this request.'
+          + (still.length ? ' You can still book ' + listAnd(still) + '.' : '');
+      } else {
+        state.calMsg = names + (away.length > 1 ? ' are' : ' is') + ' gone that day, so we took them off this request. Only '
+          + (still.length ? listAnd(still) : 'Gabriel') + ' can be booked, 8 AM–8 PM.';
+      }
+      state.calMsgTone = 'warn';
+      state.draft.startMs = 0;
+      state.draft.endMs = 0;
+      state.draft.slotLabel = '';
+    } else {
+      state.calMsg = '';
+    }
     render();
     return;
   }
@@ -4559,6 +6203,32 @@ async function onClick(ev) {
     render();
     return;
   }
+  if (action === 'jeff-yes') {
+    state.jeffPromptOpen = false;
+    saveJeffPref(true).then(() => applyJeffDefaults()).then(() => {
+      if (state.view !== 'request') { state.view = 'request'; state.step = Math.max(state.step || 1, 1); }
+      render();
+    });
+    return;
+  }
+  if (action === 'jeff-no') {
+    state.jeffPromptOpen = false;
+    saveJeffPref(false).then(() => render());
+    return;
+  }
+  if (action === 'show-customer-house') {
+    const loc = {
+      lat: Number(btn.getAttribute('data-lat')),
+      lng: Number(btn.getAttribute('data-lng')),
+      parcelId: btn.getAttribute('data-parcel') || '',
+      address: btn.getAttribute('data-address') || '',
+      area: btn.getAttribute('data-area') || ''
+    };
+    state.customerHouseFocus = loc;
+    render();
+    setTimeout(() => focusCustomerHouseOnMap(loc), 120);
+    return;
+  }
   if (action === 'save-hours') { saveHours(); return; }
   if (action === 'reset-hours') {
     const byWorker = {};
@@ -4566,7 +6236,7 @@ async function onClick(ev) {
     CONFIG.workers.forEach(w => {
       const row = {};
       for (let d = 0; d < 7; d++) {
-        row[d] = def[d] ? { start: hourToClock(def[d].start), end: hourToClock(def[d].end), closed: false } : { start: '15:00', end: '19:00', closed: true };
+        row[d] = def[d] ? { start: hourToClock(def[d].start), end: hourToClock(def[d].end), closed: false } : { start: '16:30', end: '20:30', closed: true };
       }
       byWorker[w.id] = row;
     });
@@ -4704,6 +6374,27 @@ async function onClick(ev) {
     return;
   }
   if (action === 'cancel-request') { cancelMine(btn.getAttribute('data-id')); return; }
+  if (action === 'save-helper-note') {
+    const id = btn.getAttribute('data-id');
+    const raw = (state.helperNoteDrafts && Object.prototype.hasOwnProperty.call(state.helperNoteDrafts, id))
+      ? state.helperNoteDrafts[id]
+      : (helperNoteText((state.myRequests || []).find(r => r.id === id) || (state.allRequests || []).find(r => r.id === id) || {}) || '');
+    state.helperNoteEditId = id;
+    saveHelperNote(id, raw);
+    return;
+  }
+  if (action === 'activity-open') {
+    state.activityCustomerId = btn.getAttribute('data-id') || '';
+    state.activityView = state.activityView || 'raw';
+    render();
+    return;
+  }
+  if (action === 'activity-close') { state.activityCustomerId = ''; render(); return; }
+  if (action === 'activity-view') {
+    state.activityView = btn.getAttribute('data-mode') === 'refined' ? 'refined' : 'raw';
+    render();
+    return;
+  }
   if (action === 'select-request') { state.selectedId = btn.getAttribute('data-id'); state.confirmDeleteId = ''; render(); return; }
   if (action === 'close-detail') { state.selectedId = null; state.confirmDeleteId = ''; render(); return; }
   if (action === 'exclude-job') { setAdminExcluded(btn.getAttribute('data-id'), true); return; }
@@ -4757,6 +6448,15 @@ function onInput(ev) {
   const name = el && el.name;
   if (!name) return;
   if (name === 'jobNote') { state.draft.jobNote = el.value; saveDraft(); return; }
+  if (name === 'helperNote') { state.draft.helperNote = clipHelperNote(el.value); saveDraft(); return; }
+  if (name === 'mineHelperNote') {
+    const id = el.getAttribute('data-id');
+    if (!id) return;
+    if (!state.helperNoteDrafts) state.helperNoteDrafts = {};
+    state.helperNoteDrafts[id] = clipHelperNote(el.value);
+    state.helperNoteEditId = id;
+    return;
+  }
   if (name === 'zipInput') {
     state.draft.zipInput = el.value.replace(/\D/g, '').slice(0, 5);
     if (el.value !== state.draft.zipInput) el.value = state.draft.zipInput;
@@ -4809,10 +6509,28 @@ function onInput(ev) {
   if (name === 'name') { state.draft.name = el.value; saveDraft(); return; }
   if (name === 'email' && state.view === 'request') { state.draft.email = el.value; saveDraft(); return; }
   if (name === 'phone') { state.draft.phone = el.value; saveDraft(); return; }
+  if (name === 'customerQuery') { state.customerQuery = el.value; render(); return; }
+  if (name === 'daysOffMonth' || name === 'daysOffYear') {
+    const cur = ensureDaysOffMonth();
+    if (name === 'daysOffMonth') cur.month = Number(el.value) || cur.month;
+    if (name === 'daysOffYear') cur.year = Number(el.value) || cur.year;
+    state.daysOffMonth = cur;
+    render();
+    return;
+  }
 }
 
 async function onChange(ev) {
   const el = ev.target;
+  const name0 = el && el.name;
+  if (name0 === 'daysOffMonth' || name0 === 'daysOffYear') {
+    const cur = ensureDaysOffMonth();
+    if (name0 === 'daysOffMonth') cur.month = Number(el.value) || cur.month;
+    if (name0 === 'daysOffYear') cur.year = Number(el.value) || cur.year;
+    state.daysOffMonth = cur;
+    render();
+    return;
+  }
   const action = el && el.getAttribute && el.getAttribute('data-action');
   if (action === 'yard-part') {
     setYardPart(el.getAttribute('data-part'), el.type === 'checkbox' ? el.checked : true);
@@ -4825,6 +6543,13 @@ async function onChange(ev) {
     return;
   }
   const name = el && el.name;
+  if (name === 'name' || name === 'email') {
+    if (name === 'name') state.draft.name = el.value;
+    if (name === 'email') state.draft.email = el.value;
+    saveDraft();
+    if (state.view !== 'auth' && maybeAskJeff()) render();
+    return;
+  }
   if (name === 'jobType') {
     const id = el.value;
     const set = new Set(state.draft.jobTypes);
@@ -4844,7 +6569,7 @@ async function onChange(ev) {
     const wid = el.getAttribute('data-worker');
     const day = Number(el.getAttribute('data-day'));
     if (!draft.byWorker[wid]) draft.byWorker[wid] = {};
-    if (!draft.byWorker[wid][day]) draft.byWorker[wid][day] = { start: '15:00', end: '19:00', closed: true };
+    if (!draft.byWorker[wid][day]) draft.byWorker[wid][day] = { start: '16:30', end: '20:30', closed: true };
     if (name === 'hours-open') draft.byWorker[wid][day].closed = !el.checked;
     if (name === 'hours-start') draft.byWorker[wid][day].start = el.value;
     if (name === 'hours-end') draft.byWorker[wid][day].end = el.value;
@@ -4999,7 +6724,7 @@ function samplePreviewRequests() {
   const lateToday = today.hour >= 17 ? sampleSlot(d1.year, d1.month, d1.day, 10, 1) : sampleSlot(d0.year, d0.month, d0.day, 17, 1);
   const b1 = back(1), b2 = back(2), b3 = back(3), b5 = back(5);
   return [
-    mk('p1', 2*3600000, 'new', ezra, ['snow','shovel'], ['Snow blowing','Shoveling'], 100, 15, 'venmo', here, 'Alex Rivera', lateToday, { jobNote: 'Two-car driveway on N Mulberry. Packed snow.' }),
+    mk('p1', 2*3600000, 'new', ezra, ['snow','shovel'], ['Snow blowing','Shoveling'], 100, 15, 'venmo', here, 'Alex Rivera', lateToday, { jobNote: 'Two-car driveway on N Mulberry. Packed snow.', helperNote: 'The gate is on the left. Please don’t ring the doorbell.' }),
     mk('p2', 26*3600000, 'accepted', gab, ['mowing'], ['Lawn mowing'], 50, 8, 'cash', nearby, 'Sam Patel', sampleSlot(d1.year, d1.month, d1.day, 10, 2), { payType: 'hour', rate: 25, hours: 2 }),
     mk('p8', 4*3600000, 'new', owen, ['leaves'], ['Leaf raking'], 50, 5, 'venmo', east, 'Chris Alvarez', sampleSlot(d2.year, d2.month, d2.day, 16, 1)),
     mk('p9', 6*3600000, 'accepted', ezra, ['cleanup'], ['Yard cleanup'], 75, 11, 'venmo', here, 'Morgan Diaz', sampleSlot(d2.year, d2.month, d2.day, 15, 3), { payType: 'hour', rate: 25, hours: 3 }),
@@ -5029,6 +6754,44 @@ function sampleBusySlots(requests) {
   return out;
 }
 
+function onDaysOffDragStart(ev) {
+  const box = ev.target.closest && ev.target.closest('[data-action="days-off-box"]');
+  if (!box) return;
+  const id = box.getAttribute('data-box');
+  ev.dataTransfer.setData('text/plain', id);
+  ev.dataTransfer.effectAllowed = 'copy';
+  state.daysOffArmed = id;
+}
+function onDaysOffDragOver(ev) {
+  if (!ev.target.closest || !ev.target.closest('[data-action="days-off-day"]')) return;
+  ev.preventDefault();
+  ev.dataTransfer.dropEffect = 'copy';
+}
+function onDaysOffDragEnter(ev) {
+  const cell = ev.target.closest && ev.target.closest('[data-action="days-off-day"]');
+  if (cell) cell.classList.add('drag-over');
+}
+function onDaysOffDragLeave(ev) {
+  const cell = ev.target.closest && ev.target.closest('[data-action="days-off-day"]');
+  if (cell && ev.relatedTarget && cell.contains(ev.relatedTarget)) return;
+  if (cell) cell.classList.remove('drag-over');
+}
+function onDaysOffDrop(ev) {
+  const cell = ev.target.closest && ev.target.closest('[data-action="days-off-day"]');
+  if (!cell) return;
+  ev.preventDefault();
+  cell.classList.remove('drag-over');
+  const id = (ev.dataTransfer && ev.dataTransfer.getData('text/plain')) || state.daysOffArmed;
+  const box = daysOffBoxById(id);
+  const y = Number(cell.getAttribute('data-y'));
+  const m = Number(cell.getAttribute('data-m'));
+  const d = Number(cell.getAttribute('data-d'));
+  if (box) applyDaysOffBox(y, m, d, box);
+}
+function onDaysOffDragEnd() {
+  document.querySelectorAll('.drag-over').forEach(el => el.classList.remove('drag-over'));
+}
+
 function bindUi() {
   const app = document.getElementById('app');
   if (!app || app.dataset.bound === '1') return;
@@ -5038,6 +6801,13 @@ function bindUi() {
   app.addEventListener('input', onInput);
   app.addEventListener('change', onChange);
   app.addEventListener('keydown', onKey);
+  app.addEventListener('dragstart', onDaysOffDragStart);
+  app.addEventListener('dragover', onDaysOffDragOver);
+  app.addEventListener('dragenter', onDaysOffDragEnter);
+  app.addEventListener('dragleave', onDaysOffDragLeave);
+  app.addEventListener('drop', onDaysOffDrop);
+  app.addEventListener('dragend', onDaysOffDragEnd);
+  bindActivityFlush();
 }
 
 function boot() {
@@ -5068,6 +6838,8 @@ window.__HireNearbyTest = {
   },
   showCustomer(step, extras) {
     previewBoss = false;
+    state.activityQuiet = true;
+    state.activityFocus = null;
     state.previewLock = true;
     state.ready = true;
     state.bootError = '';
@@ -5079,7 +6851,8 @@ window.__HireNearbyTest = {
     state.formErr = '';
     const samples = samplePreviewRequests();
     state.busySlots = sampleBusySlots(samples);
-    state.availability = null;
+    state.availability = (extras && extras.availability) || null;
+    if (extras && extras.daysOff) state.availability = Object.assign({}, state.availability || {}, { daysOff: extras.daysOff });
     state.pickedDay = null;
     const base = {
       jobTypes: ['snow', 'shovel'],
@@ -5131,6 +6904,21 @@ window.__HireNearbyTest = {
     state.finalDraft = (opts && opts.finalDraft) || null;
     state.hoursDraft = null;
     state.hoursMsg = '';
+    state.customers = (opts && opts.customers) || state.customers || [];
+    state.customerQuery = (opts && opts.customerQuery) || '';
+    state.customersErr = (opts && opts.customersErr) || '';
+    state.customerHouseFocus = (opts && opts.customerHouseFocus) || null;
+    if (opts && opts.availability) state.availability = opts.availability;
+    if (opts && opts.daysOff) state.availability = Object.assign({}, state.availability || {}, { daysOff: opts.daysOff });
+    if (opts && opts.offMonth) state.daysOffMonth = opts.offMonth;
+    state.daysOffArmed = (opts && opts.daysOffArmed) || '';
+    state.daysOffMsg = (opts && opts.daysOffMsg) || '';
+    state.activityView = (opts && opts.activityView) || 'raw';
+    state.activityCustomerId = (opts && opts.activityCustomerId) || '';
+    if (opts && opts.customers) state.customers = opts.customers;
+    else if ((state.adminTab === 'customers' || state.activityCustomerId) && !(state.customers && state.customers.length)) {
+      state.customers = samplePreviewCustomers();
+    }
     render();
     setTimeout(() => { if (adminMap) { resizeMap(adminMap); drawAdminJobs(); } }, 200);
   },
@@ -5202,8 +6990,36 @@ window.__HireNearbyTest = {
   setCalendarMonth,
   calendarMonth,
   slotsForTeam,
+  slotsForIds,
   openTeamSlots,
   dayAvailability,
+  holidayClosedOn,
+  holidayClosedLabel,
+  bookableWorkerIdsOn,
+  daysOffOn,
+  daysOffMap,
+  ymdKey,
+  configHolidayRuleOn,
+  daysOffBoxes,
+  daysOffBoxById,
+  applyDaysOffBox,
+  ensureDaysOffMonth,
+  customerMonthNotes,
+  helperNoteText,
+  saveHelperNote,
+  rawActivityLine,
+  refineActivity,
+  recordActivity,
+  setActivityFocus,
+  closeActivityFocus,
+  activityLogOf,
+  samplePreviewCustomers,
+  samplePreviewActivity,
+  customerBookingStats,
+  bookingCountPhrase,
+  customerRecordForRequest,
+  renderCustomerFacts,
+  ACTIVITY_LINGER_SEC: ACTIVITY_LINGER_SEC,
   helperCount,
   setSelectedWorkers,
   crewEstimate,
@@ -5227,7 +7043,28 @@ window.__HireNearbyTest = {
   setAdminStatus,
   setAdminExcluded,
   deleteAdminJob,
-  statusBadges
+  statusBadges,
+  defaultWeek,
+  workerWeek,
+  isLegacyDefaultWeek,
+  dayWindowFor,
+  holidayRuleOn,
+  workerAwayReason,
+  looksLikeJeffAvison,
+  helperRate,
+  helperRateSum,
+  helpersForCount,
+  applyJeffDefaults,
+  maybeAskJeff,
+  jeffPref,
+  recommendedBadge,
+  workerSortIndex,
+  parcelById,
+  hoursSummary,
+  formatClock,
+  parseHour,
+  customerHouses,
+  focusCustomerHouseOnMap
 };
 
 boot();
