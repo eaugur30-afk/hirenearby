@@ -30,18 +30,23 @@
   function money(n) { return '$' + Math.round(n).toLocaleString('en-US'); }
   function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function ease(t) { return t >= 1 ? 1 : 1 - Math.pow(2, -10 * t); }
+  /* a number that counts up. A newer roll on the same number replaces an older one still running, and one that is interrupted carries on from what is on screen. */
   function roll(el, to, o) {
-    o = o || {}; var from = parseFloat(el.dataset.v || 0) || 0, dur = o.dur || 900, delay = o.delay || 0, f = o.fmt || fmt;
-    el.dataset.v = to;
-    if (reduce) { el.textContent = f(to); return; }
+    o = o || {}; var from = el._live ? el._shown : (parseFloat(el.dataset.v || 0) || 0), dur = o.dur || 900, delay = o.delay || 0, f = o.fmt || fmt;
+    el.dataset.v = to; var id = el._rid = (el._rid || 0) + 1;
+    if (reduce) { el._live = false; el.textContent = f(to); return; }
+    el._live = true; el._shown = from;
     var t0 = null;
     (function tick(ts) {
+      if (el._rid !== id) return;
       if (t0 === null) t0 = ts + delay; var p = (ts - t0) / dur;
       if (p < 0) { requestAnimationFrame(tick); return; }
-      el.textContent = f(from + (to - from) * ease(p));
-      if (p < 1) requestAnimationFrame(tick); else el.textContent = f(to);
+      el._shown = from + (to - from) * ease(p); el.textContent = f(el._shown);
+      if (p < 1) requestAnimationFrame(tick); else { el._live = false; el.textContent = f(to); }
     })(performance.now());
   }
+  /* put a number straight on screen (no count) and cancel any count still running on it */
+  function setNum(el, n, text) { el._rid = (el._rid || 0) + 1; el._live = false; el.dataset.v = n; el.textContent = text; }
   function say(msg, ms) { toastEl.textContent = msg; toastEl.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(function () { toastEl.classList.remove('show'); }, ms || 3200); }
   function getJSON(url) { return fetch(url).then(function (r) { if (!r.ok) throw new Error(url + ' ' + r.status); return r.json(); }); }
   function logKind(from) { return from === 'helper' ? 'helper' : (from === 'tap' || from === 'key') ? 'tap' : 'search'; }
@@ -75,8 +80,8 @@
   function resetStats() {
     mT.forEach(clearTimeout); mT = [];
     ['st0', 'st1', 'st2'].forEach(function (id) { $('#' + id).classList.remove('on'); });
-    ['nLawn', 'nDrive'].forEach(function (id) { var e = $('#' + id); e.dataset.v = 0; e.textContent = '0'; });
-    $('#nTime').dataset.v = 0; $('#nTime').textContent = '0 min';
+    ['nLawn', 'nDrive'].forEach(function (id) { setNum($('#' + id), 0, '0'); });
+    setNum($('#nTime'), 0, '0 min');
     $('#go1').disabled = true; $('#go1b').disabled = true; $('#legend').style.display = 'none'; sheetEl.classList.remove('measured');
   }
   function setPicked() {
@@ -222,16 +227,16 @@
     LABELS.forEach(function (l, k) { l.classList.toggle('on', k === Math.min(i, 3)); });
     $('#prog').style.display = i >= 4 ? 'none' : '';
     if (i === 1 && S.pick) $$('[data-pv]').forEach(function (el) { roll(el, HN.perVisit(stats(), el.dataset.pv, CFG), { dur: 800, delay: 300, fmt: money }); });
-    if (i === 2) renderPrice(true);
+    if (i === 2) { setNum($('#price'), 0, money(0)); setNum($('#wkNum'), 0, money(0)); renderPrice(true, 380); }   /* the big total counts up from $0 every time you arrive, starting as its card slides in */
     if (i === 4) renderDone();
     if (i === 0 && ctrl) setTimeout(function () { ctrl.resize(); }, 60);
     window.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' });
   }
-  function renderPrice(animate) {
+  function renderPrice(animate, delay) {
     if (!S.pick) return;
     var P = pricing(), t = P.t;
-    roll($('#price'), t.month, { dur: animate ? 700 : 1, fmt: money });
-    roll($('#wkNum'), t.week, { dur: animate ? 700 : 1, fmt: money });
+    roll($('#price'), t.month, { dur: animate ? 800 : 1, delay: delay || 0, fmt: money });
+    roll($('#wkNum'), t.week, { dur: animate ? 800 : 1, delay: delay || 0, fmt: money });
     $('#sideNote').innerHTML = money(P.pv) + ' per visit<br>' + t.n + ' visit' + (t.n === 1 ? '' : 's') + ' a ' + t.per + '<br>' + (S.plan === 'premium' ? 'Premium' : 'Basic') + ' plan';
     $('#billNote').textContent = S.bill === 'weekly' ? 'You pay about ' + money(t.week) + ' each week.' : 'You pay about ' + money(t.month) + ' once a month.';
     var vi = $('#visitN'); if (doc.activeElement !== vi) vi.value = S.n;
