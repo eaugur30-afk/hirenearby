@@ -16,6 +16,8 @@
   function $(s, r) { return (r || doc).querySelector(s); }
   function $$(s, r) { return Array.prototype.slice.call((r || doc).querySelectorAll(s)); }
   var reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  /* the "includes gas and equipment" wording shows only when overheadPerVisit in hn-config.js is above 0 */
+  (function () { var on = Number(CFG.overheadPerVisit) > 0; $$('[data-ovh]').forEach(function (e) { e.hidden = !on; }); $$('[data-no-ovh]').forEach(function (e) { e.hidden = on; }); })();
 
   var S = { step: 0, pick: null, plan: 'basic', n: 1, per: 'week', bill: 'weekly', name: '', phone: '', email: '', notes: '', sending: false };
   /* S.pick = the house the visitor chose: {pid, n, address, outlined, nb, grass, drive, path, lot, from} (outlined=false means we have not measured it yet) */

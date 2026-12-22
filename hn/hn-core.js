@@ -21,6 +21,7 @@
     blowMinutes: { min: 10, max: 15, smallSqft: 500, bigSqft: 2500 },    // driveway + walks
     whipMinutes: { min: 10, max: 20, smallSqft: 3000, bigSqft: 15000 },  // weed whipping, Premium only
     weeksPerMonth: 52 / 12,
+    overheadPerVisit: 0,            // dollars added to every visit for gas and equipment (hn-config.js sets it; the main site uses gas $2 + tools $3 = $5)
     maxVisits: 9999,
     phone: '',                      // shown as call / text buttons only when this is filled in
     hours: 'Weekdays 4:30 to 8:30 PM, weekends 8 AM to 8 PM',
@@ -389,7 +390,11 @@
     return mow + blow + whip;
   };
   HN.visitMinutes = function (stats, cfg) { return Math.round(HN.minutes(stats, 'basic', cfg)); };
-  HN.perVisit = function (stats, plan, cfg) { cfg = HN.cfg(cfg); return Math.round(HN.minutes(stats, plan, cfg) / 60 * cfg.hourlyRate); };
+  HN.perVisit = function (stats, plan, cfg) {
+    cfg = HN.cfg(cfg);
+    var min = HN.minutes(stats, plan, cfg), extra = min > 0 ? clamp(Number(cfg.overheadPerVisit) || 0, 0, 500) : 0;   /* gas and equipment, only when there is a lawn to work on */
+    return Math.round(min / 60 * cfg.hourlyRate + extra);
+  };
   /* n visits per 'week' or per 'month' */
   HN.totals = function (perVisit, n, per, cfg) {
     cfg = HN.cfg(cfg);

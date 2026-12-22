@@ -56,7 +56,7 @@
       return 'For ' + h.address + ': about ' + HN.fmtNum(st.grass) + ' sq ft of lawn and ' + HN.fmtNum(st.hard) + ' sq ft of driveway and walks. A visit takes about ' + HN.fmtTime(HN.visitMinutes(st, cfg)) + '.\n' +
         '• Basic: about ' + HN.fmtMoney(basic) + ' a visit (about ' + HN.fmtMoney(t1.month) + ' a month with 1 visit a week).\n' +
         '• Premium: about ' + HN.fmtMoney(prem) + ' a visit (about ' + HN.fmtMoney(t1p.month) + ' a month with 1 visit a week).\n' +
-        'These are estimates. The boss confirms the final price before your first visit.';
+        (cfg.overheadPerVisit > 0 ? 'These are estimates and include gas and equipment.' : 'These are estimates.') + ' The boss confirms the final price before your first visit.';
     }
     function describeHouse(c) { return c.address + (c.nb ? ' (' + c.nb + ')' : ''); }
 
