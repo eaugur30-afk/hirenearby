@@ -250,11 +250,11 @@
     }
     button.cal-away.cal-on, button.cal-away-partial.cal-on { background: #0F3D33; color: #F3EEE4; }
     button.cal-away.cal-on .cal-away-lbl, button.cal-away-partial.cal-on .cal-away-lbl { color: #fde68a; }
-    .cust-overlay {
+    .special-overlay {
       position: fixed; inset: 0; z-index: 800; background: rgba(20,34,31,.45);
       display: grid; place-items: center; padding: 1.25rem;
     }
-    .cust-card { width: min(28rem, 100%); }
+    .special-card { width: min(28rem, 100%); }
     /* ===== Pre-launch UI polish (Dec 21): clickable Snow button, Apple-style choices, smooth motion ===== */
     :root { --hn-ease: cubic-bezier(0.22, 1, 0.36, 1); --hn-spring: cubic-bezier(0.34, 1.4, 0.64, 1); }
     /* Snow forecast button: looks like a real button / pull-up handle */
@@ -316,13 +316,13 @@
     @keyframes hn-fade { from { opacity: 0; } to { opacity: 1; } }
     @keyframes hn-pop { from { opacity: 0; transform: translateY(12px) scale(.97); } to { opacity: 1; transform: none; } }
     @keyframes hn-drawer { from { transform: translateX(100%); } to { transform: none; } }
-    .cust-overlay { animation: hn-fade .25s var(--hn-ease) both; }
-    .cust-overlay .cust-card { animation: hn-pop .38s var(--hn-ease) both; }
+    .special-overlay { animation: hn-fade .25s var(--hn-ease) both; }
+    .special-overlay .special-card { animation: hn-pop .38s var(--hn-ease) both; }
     .fixed.inset-0 > button.absolute.inset-0 { animation: hn-fade .25s var(--hn-ease) both; }
     .fixed.inset-0 > aside { animation: hn-drawer .42s var(--hn-ease) both; }
 
     @media (prefers-reduced-motion: reduce) {
-      .wx-panel, .hn-picked, main.hn-view-in, .cust-overlay, .cust-overlay .cust-card,
+      .wx-panel, .hn-picked, main.hn-view-in, .special-overlay, .special-overlay .special-card,
       .fixed.inset-0 > button.absolute.inset-0, .fixed.inset-0 > aside { animation: none !important; }
       .hn-reveal { opacity: 1 !important; transform: none !important; transition: none !important; }
       .wx-btn, .wx-btn-chev, button, a.rounded-full, .job-chip > span { transition: none !important; }
@@ -330,6 +330,7 @@
     }
     /* ===== end pre-launch UI polish ===== */
   </style>
+  <link rel="stylesheet" href="hn/hn.css" />
 </head>
 <body class="bg-cream text-ink font-sans antialiased">
   <div id="app">
@@ -358,8 +359,14 @@ const LAWN_QUOTE_SETTINGS = {
     default: 6000
   },
 
-  // Hourly rate in dollars per helper
+  // Base pay per hour, in dollars per helper
   hourlyRate: 25,
+
+  // Placeholder: gas per visit, in dollars (added on top of base pay)
+  gasPerVisit: 2,
+
+  // Placeholder: paying off tools, blades, trimmer line and wear per visit, in dollars (added on top of base pay)
+  toolsPerVisit: 3,
 
   // Driveway and walks blowing time per visit, in minutes (low to high)
   drivewayBlowMinutes: {
@@ -565,18 +572,9 @@ const CONFIG = {
     }
   ],
 
-  // Special welcome for Customer Name only. Matched from the name or email they type.
-  // Preference is saved on their own hire_users doc, not shown to other customers.
-  custSpecial: {
-    displayName: 'Customer Name',
-    promptAddress: 'Customer Address',
-    parcelId: '',
-    address: 'Customer Address',
-    zip: '64116',
-    area: 'Briarcliff West',
-    buildingIndex: 139,
-    lng: 0,
-    lat: 0,
+  // Optional special rate for a returning customer who confirmed on their own account.
+  // No customer name, address, or parcel is stored in this file.
+  specialWelcome: {
     helperId: 'ezra',
     ezraRate: 20
   }
@@ -815,17 +813,17 @@ function selectAllCoveringWorkers() {
   }).map(w => w.id);
   setSelectedWorkers(list);
 }
-function iscustCustomer(draft) {
-  if (draft && draft.custsurname) return true;
-  if (state.draft && state.draft.custsurname) return true;
-  if (state.profile && state.profile.custsurname === true) return true;
+function isSpecialCustomer(draft) {
+  if (draft && draft.specialCustomer) return true;
+  if (state.draft && state.draft.specialCustomer) return true;
+  if (state.profile && state.profile.specialCustomer === true) return true;
   return false;
 }
 function helperRate(w, draft) {
   const id = typeof w === 'string' ? w : (w && w.id);
   const worker = typeof w === 'string' ? workerById(w) : w;
-  if (id === 'ezra' && iscustCustomer(draft)) {
-    const special = Number((CONFIG.custSpecial || {}).ezraRate);
+  if (id === 'ezra' && isSpecialCustomer(draft)) {
+    const special = Number((CONFIG.specialWelcome || {}).ezraRate);
     if (Number.isFinite(special) && special > 0) return special;
   }
   return workerRate(worker);
@@ -5918,8 +5916,8 @@ const state = {
   customerQuery: '',
   customersErr: '',
   customerHouseFocus: null,
-  custPromptOpen: false,
-  custAnswer: '',
+  specialPromptOpen: false,
+  specialAnswer: '',
   calMsg: '',
   calMsgTone: '',
   searchResults: [],
@@ -5977,7 +5975,7 @@ function emptyDraft() {
     yard: { parts: {}, drawn: null, drawing: [] },
     blockSlots: false,
     hoursTouched: false,
-    custsurname: false,
+    specialCustomer: false,
     helperNote: '',
     includeSidewalk: true
   };
@@ -6886,8 +6884,8 @@ function attachAuth() {
       listenMine();
       if (state.view === 'admin') state.view = 'mine';
     }
-    if (custPref() === 'yes') maybeApplycustToNewRequest();
-    else maybeAskcust();
+    if (specialPref() === 'yes') maybeApplySpecialToNewRequest();
+    else maybeAskSpecial();
     state.ready = true;
     render();
   });
@@ -6904,7 +6902,7 @@ async function ensureProfile(user) {
     role,
     updatedAt: firebase.firestore.FieldValue.serverTimestamp()
   };
-  if (state.custAnswer === 'yes' || state.custAnswer === 'no') base.custsurname = state.custAnswer === 'yes';
+  if (state.specialAnswer === 'yes' || state.specialAnswer === 'no') base.specialCustomer = state.specialAnswer === 'yes';
   if (!snap.exists) {
     await ref.set(Object.assign({ createdAt: firebase.firestore.FieldValue.serverTimestamp() }, base));
     return Object.assign({ id: user.uid }, base);
@@ -8017,7 +8015,7 @@ function renderStep4() {
 
 function adminTabs() {
   const tab = state.adminTab || 'overview';
-  const items = [['overview','Overview'],['upcoming','Upcoming jobs'],['hours','Work hours'],['daysoff','Days off'],['customers','Customers']];
+  const items = [['overview','Overview'],['upcoming','Upcoming jobs'],['hours','Work hours'],['daysoff','Days off'],['customers','Customers'],['housechecks','House checks'],['lawnplans','Lawn plans']];
   return `<div class="flex flex-wrap gap-2 mb-6">
     ${items.map(([id, label]) => `<button type="button" class="px-4 py-2 rounded-full text-sm font-semibold ${tab===id?'bg-forest text-cream':'bg-paper border border-forest/10 hover:bg-sand/60'}" data-action="admin-tab" data-tab="${id}">${label}</button>`).join('')}
   </div>`;
@@ -8350,7 +8348,7 @@ async function submitRequest() {
     tip,
     total: Math.round((price + tip) * 100) / 100,
     payType: d.payType === 'hour' ? 'hour' : 'job',
-    rate: (iscustCustomer(d) && ids.indexOf('ezra') >= 0)
+    rate: (isSpecialCustomer(d) && ids.indexOf('ezra') >= 0)
       ? helperRate('ezra', d)
       : (ids.length === 1 ? helperRate(ids[0], d) : (Number(d.rate) || helperRate(worker, d))),
     workerRates: workerRatesMap(ids, d),
@@ -8920,95 +8918,69 @@ function render() {
 }
 
 
-function looksLikecustsurname(name, email) {
-  const nm = ' ' + String(name || '').toLowerCase().replace(/[^a-z]+/g, ' ').trim() + ' ';
-  const local = String(email || '').split('@')[0].toLowerCase();
-  const compact = local.replace(/[^a-z]/g, '');
-  if (/\b(cust|custrey|surname)\b/.test(nm)) return true;
-  if (compact.indexOf('surname') >= 0) return true;
-  if (compact === 'cust' || compact === 'custrey') return true;
-  if (compact === 'jsurname') return true;
+function looksLikeSpecialCustomer(name, email) {
+  // Name/email matching removed for privacy. The special welcome never opens from a name.
   return false;
 }
-function custIdentity() {
+function specialIdentity() {
   const name = (state.profile && state.profile.name) || (state.draft && state.draft.name) || '';
   const email = (state.user && state.user.email) || (state.profile && state.profile.email) || (state.draft && state.draft.email) || '';
-  return { name, email, match: looksLikecustsurname(name, email) };
+  return { name, email, match: looksLikeSpecialCustomer(name, email) };
 }
-function custPref() {
-  if (state.profile && state.profile.custsurname === true) return 'yes';
-  if (state.profile && state.profile.custsurname === false) return 'no';
-  if (state.custAnswer === 'yes' || state.custAnswer === 'no') return state.custAnswer;
+function specialPref() {
+  if (state.profile && state.profile.specialCustomer === true) return 'yes';
+  if (state.profile && state.profile.specialCustomer === false) return 'no';
+  if (state.specialAnswer === 'yes' || state.specialAnswer === 'no') return state.specialAnswer;
   return '';
 }
-function maybeAskcust() {
+function maybeAskSpecial() {
   if (isBoss() && !bossInCustomerView()) return false;
   // Only after they are signed in (or just created an account). Never interrupt signup/sign-in.
   if (!state.user) return false;
-  if (custPref()) return false;
-  if (!custIdentity().match) return false;
-  if (state.custPromptOpen) return true;
-  state.custPromptOpen = true;
+  if (specialPref()) return false;
+  if (!specialIdentity().match) return false;
+  if (state.specialPromptOpen) return true;
+  state.specialPromptOpen = true;
   return true;
 }
-async function savecustPref(yes) {
-  state.custAnswer = yes ? 'yes' : 'no';
+async function saveSpecialPref(yes) {
+  state.specialAnswer = yes ? 'yes' : 'no';
   if (!state.profile) state.profile = {};
-  state.profile.custsurname = !!yes;
+  state.profile.specialCustomer = !!yes;
   if (state.previewLock || !db || !state.user) return;
   try {
     await db.collection('hire_users').doc(state.user.uid).set({
-      custsurname: !!yes,
+      specialCustomer: !!yes,
       updatedAt: firebase.firestore.FieldValue.serverTimestamp()
     }, { merge: true });
-  } catch (e) { console.warn('cust pref', e && e.code); }
+  } catch (e) { console.warn('special pref', e && e.code); }
 }
 function parcelById(id) {
   if (!briarcliffData || !briarcliffData.parcels) return null;
   const want = String(id);
   return (briarcliffData.parcels.features || []).find(f => String((f.properties || {}).i) === want) || null;
 }
-async function applycustDefaults() {
-  const cfg = CONFIG.custSpecial || {};
-  state.draft.custsurname = true;
-  setSelectedWorkers([cfg.helperId || 'ezra']);
-  try { await loadBriarcliff(); } catch (e) {}
-  const f = parcelById(cfg.parcelId);
-  if (f) {
-    const c = (f.properties && f.properties.c) || [cfg.lng, cfg.lat];
-    selectHouse(f, { from: 'tap', tapLng: c[0], tapLat: c[1] });
-  } else {
-    setLocation({
-      lat: cfg.lat, lng: cfg.lng,
-      address: cfg.address, zip: cfg.zip,
-      parcelId: cfg.parcelId, area: cfg.area
-    }, { fly: true, select: true, keepWorker: true });
-    state.draft.house = {
-      parcelId: cfg.parcelId, area: cfg.area, zip: cfg.zip, units: 0,
-      address: cfg.address, street: '', lat: cfg.lat, lng: cfg.lng
-    };
-  }
-  refreshCrewDraft();
-  applySuggestedPrice(true);
-  saveDraft();
+async function applySpecialDefaults() {
+  // Special house defaults removed for privacy (no stored address or parcel).
+  return;
 }
-function maybeApplycustToNewRequest() {
-  if (custPref() !== 'yes') return false;
+function maybeApplySpecialToNewRequest() {
+  if (specialPref() !== 'yes') return false;
   if (state.draft && state.draft.house && state.draft.house.parcelId) return false;
-  applycustDefaults();
+  applySpecialDefaults();
   return true;
 }
-function rendercustPrompt() {
-  if (!state.custPromptOpen) return '';
-  const cfg = CONFIG.custSpecial || {};
-  return `<div class="cust-overlay" role="dialog" aria-modal="true" aria-labelledby="cust-title">
-    <div class="cust-card bg-paper rounded-3xl shadow-lift p-6 sm:p-7">
+function renderSpecialPrompt() {
+  if (!state.specialPromptOpen) return '';
+  const cfg = CONFIG.specialWelcome || {};
+  return `<div class="special-overlay" role="dialog" aria-modal="true" aria-labelledby="special-title">
+    <div class="special-card bg-paper rounded-3xl shadow-lift p-6 sm:p-7">
       <p class="text-[11px] uppercase tracking-[0.14em] font-semibold text-teal">Just to confirm</p>
-      <h2 id="cust-title" class="font-display text-2xl mt-1">Are you ${esc(cfg.displayName || 'Customer Name')} at ${esc(cfg.promptAddress || 'Customer Address')}?</h2>
+      <h2 id="special-title" class="font-display text-2xl mt-1">Are you a returning customer?</h2>
       <p class="text-sm text-forest/70 mt-2">If yes, we can start your request at that house with Ezra. No is fine — you can pick any house and any helper.</p>
       <div class="mt-5 flex flex-wrap gap-3">
-        <button type="button" class="px-5 py-3 rounded-full bg-forest text-cream font-semibold text-sm" data-action="cust-yes">Yes, that’s me</button>
-        <button type="button" class="px-5 py-3 rounded-full border border-forest/15 bg-paper font-semibold text-sm" data-action="cust-no">No</button>
+        <button type="button" class="px-5 py-3 rounded-full bg-forest text-cream font-semibold text-sm" data-action="special-yes">Yes, that’s me</button>
+        <button type="button" class="px-5 py-3 rounded-full border border-forest/15 bg-paper font-semibold text-sm" data-action="special-no">No</button>
       </div>
     </div>
   </div>`;
@@ -9022,7 +8994,7 @@ function renderShell() {
       <main class="flex-1 w-full">${renderMain()}</main>
       ${state.view === 'request' ? '' : renderFooter()}
     </div>
-    ${rendercustPrompt()}`;
+    ${renderSpecialPrompt()}`;
 }
 
 async function saveHours() {
@@ -9202,7 +9174,7 @@ function plState() {
     state.plan = {
       kind: '', stage: 'info', job: 'mow',
       tier: 'basic', visitsCount: 1, visitsUnit: 'week', billingCycle: 'monthly', helperId: 'ezra',
-      showEditor: false, method: 'snowblower', name: '', phone: '', msg: '', joined: null
+      showEditor: false, method: 'snowblower', name: '', phone: '', customerNote: '', msg: '', joined: null
     };
   }
   const p = state.plan;
@@ -9397,14 +9369,19 @@ function computeLawnVisitEstimate(lawnSqFt, opts) {
   const hoursMin = sq > 0 ? (mowHours + (blowMinMins + weedMinMins) / 60) : 0;
   const hoursMax = sq > 0 ? (mowHours + (blowMaxMins + weedMaxMins) / 60) : 0;
   const hoursMid = (hoursMin + hoursMax) / 2;
-  const priceMin = Math.round(hoursMin * rate * 100) / 100;
-  const priceMax = Math.round(hoursMax * rate * 100) / 100;
-  const priceMid = Math.round(hoursMid * rate * 100) / 100;
+  // Gas + tools per visit, added on top of time x base pay. Only added when there is a visit to do.
+  const gasPerVisit = Math.max(0, Number(LAWN_QUOTE_SETTINGS.gasPerVisit) || 0);
+  const toolsPerVisit = Math.max(0, Number(LAWN_QUOTE_SETTINGS.toolsPerVisit) || 0);
+  const overheadPerVisit = sq > 0 ? (gasPerVisit + toolsPerVisit) : 0;
+  const priceMin = Math.round((hoursMin * rate + overheadPerVisit) * 100) / 100;
+  const priceMax = Math.round((hoursMax * rate + overheadPerVisit) * 100) / 100;
+  const priceMid = Math.round((hoursMid * rate + overheadPerVisit) * 100) / 100;
   return {
     lawnSqFt: sq, helperId, speed, tier, rate,
     mowHours, blowMinMins, blowMaxMins, weedMinMins, weedMaxMins,
     hoursMin, hoursMax, hoursMid,
-    priceMin, priceMax, priceMid
+    priceMin, priceMax, priceMid,
+    gasPerVisit, toolsPerVisit, overheadPerVisit
   };
 }
 
@@ -9498,7 +9475,7 @@ function renderLawnQuoteCard() {
         About ${lqFormatMins(est.hoursMin)} to ${lqFormatMins(est.hoursMax)} per visit:
         mowing (${lqFormatMins(est.mowHours)}) + blowing (${est.blowMinMins}–${est.blowMaxMins} min)${q.tier === 'premium' ? (' + weed whipping (' + est.weedMinMins + '–' + est.weedMaxMins + ' min)') : ''}.
       </p>
-      <p class="text-[11px] text-cream/70 mt-2">Estimate only — the boss confirms the final price.</p>
+      <p class="text-[11px] text-cream/70 mt-2">Includes time, gas, and equipment — estimate confirmed by the boss.</p>
     </div>
 
     <div class="mt-4 flex flex-wrap items-center gap-2.5">
@@ -9540,6 +9517,10 @@ function lqClick(btn, action) {
     return;
   }
   if (action === 'lq-start-map') {
+    window.location.href = 'lawn.html'; // new neighborhood-map page
+    return;
+  }
+  if (action === 'lq-start-map-old') { // the old map flow, kept in case it is wanted back (no button uses it now)
     state.planSignup = false;
     state.draft.jobTypes = ['mowing'];
     state.view = 'request';
@@ -10700,7 +10681,7 @@ function planOptionsUpdate() {
       <div class="flex justify-between gap-2"><span>Each visit (${lqFormatMins(v.hoursMin)}–${lqFormatMins(v.hoursMax)})</span><span class="font-semibold tabular-nums" data-plan-per>${lqMoneyRange(c.perVisitMin, c.perVisitMax)}</span></div>
       <div class="flex justify-between gap-2"><span>Schedule</span><span class="text-right font-medium">${esc(visitsLine)}</span></div>
       <div class="flex justify-between gap-2"><span>Lawn / Driveway</span><span class="text-right tabular-nums">${c.lawnSqFt.toLocaleString()} sq ft / ${c.drivewaySqFt.toLocaleString()} sq ft</span></div>
-      <p class="text-xs text-forest/60 pt-1">This is an estimate based on your home outline and ${v.speed.toLocaleString()} sq ft/hr at ${moneyShort(v.rate)}/hr. The boss confirms your final price.</p>
+      <p class="text-xs text-forest/60 pt-1">Includes time, gas, and equipment — estimate confirmed by the boss.</p>
     </div>`;
 }
 function renderPlans() {
@@ -10722,7 +10703,10 @@ function renderPlans() {
           <div class="mt-4 rounded-2xl bg-sand/50 p-4" data-pl-options-total></div></section>
         <section class="mt-4 bg-paper rounded-3xl shadow-card p-5"><h2 class="font-semibold">Your details</h2>
           <label class="block text-sm mt-3">Name<input id="plName" class="mt-1 w-full rounded-xl border border-forest/15 bg-cream/40 px-3.5 py-2.5" value="${esc(p.name || state.draft.name || (state.profile && state.profile.name) || '')}"/></label>
-          <label class="block text-sm mt-3">Phone<input id="plPhone" class="mt-1 w-full rounded-xl border border-forest/15 bg-cream/40 px-3.5 py-2.5" value="${esc(p.phone || state.draft.phone || (state.profile && state.profile.phone) || '')}"/></label></section>
+          <label class="block text-sm mt-3">Phone<input id="plPhone" class="mt-1 w-full rounded-xl border border-forest/15 bg-cream/40 px-3.5 py-2.5" value="${esc(p.phone || state.draft.phone || (state.profile && state.profile.phone) || '')}"/></label>
+          <label class="block text-sm mt-4" for="plCustomerNoteSnow"><span class="font-semibold">Notes or special requests for the boss</span>
+          <span class="block text-xs text-forest/65 mt-0.5">Write us a quick note, like a short letter. We read every one before confirming your price.</span>
+          <textarea id="plCustomerNoteSnow" name="plCustomerNote" rows="4" maxlength="2000" class="mt-1.5 w-full rounded-2xl border border-forest/15 bg-cream/40 px-3.5 py-3 text-sm leading-relaxed" placeholder="Write us a quick note — gate codes, dogs, tricky spots, things to fix, or anything we should know before confirming your price...">${esc(p.customerNote || '')}</textarea></label></section>
         ${p.msg ? `<p class="mt-4 text-sm bg-red-50 text-red-800 rounded-xl px-3 py-2">${esc(p.msg)}</p>` : ''}
         <div class="fixed bottom-0 inset-x-0 z-[500] border-t border-forest/10 bg-cream/95 backdrop-blur"><div class="max-w-3xl mx-auto px-4 sm:px-6 py-3 flex gap-3">
           <button type="button" class="px-4 py-3 rounded-full border border-forest/15 bg-paper font-semibold text-sm" data-action="pl-back">Back</button>
@@ -10833,6 +10817,9 @@ function renderPlans() {
         <h2 class="font-display text-2xl mt-0.5">Your details</h2>
         <label class="block text-sm mt-3">Name<input id="plName" class="mt-1 w-full rounded-xl border border-forest/15 bg-cream/40 px-3.5 py-2.5" value="${esc(p.name || state.draft.name || (state.profile && state.profile.name) || '')}"/></label>
         <label class="block text-sm mt-3">Phone<input id="plPhone" class="mt-1 w-full rounded-xl border border-forest/15 bg-cream/40 px-3.5 py-2.5" value="${esc(p.phone || state.draft.phone || (state.profile && state.profile.phone) || '')}"/></label>
+        <label class="block text-sm mt-4" for="plCustomerNote"><span class="font-semibold">Notes or special requests for the boss</span>
+          <span class="block text-xs text-forest/65 mt-0.5">Write us a quick note, like a short letter. We read every one before confirming your price.</span>
+          <textarea id="plCustomerNote" name="plCustomerNote" rows="4" maxlength="2000" class="mt-1.5 w-full rounded-2xl border border-forest/15 bg-cream/40 px-3.5 py-3 text-sm leading-relaxed" placeholder="Write us a quick note — gate codes, dogs, tricky spots, things to fix, or anything we should know before confirming your price...">${esc(p.customerNote || '')}</textarea></label>
       </section>
       ${p.msg ? `<p class="mt-4 text-sm bg-red-50 text-red-800 rounded-xl px-3 py-2">${esc(p.msg)}</p>` : ''}
       <div class="fixed bottom-0 inset-x-0 z-[500] border-t border-forest/10 bg-cream/95 backdrop-blur"><div class="max-w-3xl mx-auto px-4 sm:px-6 py-3 flex gap-3">
@@ -10888,6 +10875,9 @@ function plMembersHtml() {
         </p>
         <p class="text-xs text-forest/75 mt-0.5">${esc((m.location && m.location.address) || 'No address')}${m.customerPhone ? (' · ' + esc(m.customerPhone)) : ''}</p>
         <p class="text-xs text-forest/65 mt-0.5">${esc(sqLbl)}${isLawn && visitsLbl ? (' · ' + esc(visitsLbl) + ' · ' + esc(payLbl)) : ''}</p>
+        ${(() => { const note = String(m.customerNote || m.msg || '').trim(); return note
+          ? `<div class="mt-2 rounded-xl bg-sand/60 border border-forest/10 px-3 py-2"><p class="text-[10px] uppercase tracking-wide text-teal font-semibold">Customer note</p><p class="text-sm text-forest mt-0.5 whitespace-pre-wrap break-words">${esc(note)}</p></div>`
+          : '<p class="text-xs text-forest/45 mt-1 italic">No note from this customer.</p>'; })()}
       </div>
       ${isLawn && monthLbl ? `<div class="sm:text-right shrink-0">
         <p class="font-display text-lg text-forest tabular-nums">${monthLbl}/mo</p>
@@ -10900,12 +10890,14 @@ function plMembersHtml() {
 function plStart(kind) {
   const p = plState(); state.planSignup = kind !== 'areas'; p.kind = kind === 'areas' ? '' : kind; p.msg = '';
   if (kind !== 'areas' && state.draft.house && state.draft.location) { p.stage = 'options'; PL.ed = null; render(); return; }
+  if (kind === 'lawn') { window.location.href = 'lawn.html'; return; } // new neighborhood-map page
   state.draft.jobTypes = kind === 'snow' ? ['snow'] : kind === 'lawn' ? ['mowing'] : state.draft.jobTypes;
   state.view = 'request'; state.step = 2; state.formErr = ''; render();
 }
 async function plJoin() {
   const p = plState(); const c = plOptionsCalc(); const d = state.draft;
   p.name = (document.getElementById('plName') || {}).value || p.name; p.phone = (document.getElementById('plPhone') || {}).value || p.phone;
+  { const nt = document.querySelector('[name="plCustomerNote"]'); if (nt) p.customerNote = nt.value; }
   if (!c.sq) { p.msg = 'Add your ' + (p.kind === 'snow' ? 'driveway' : 'grass') + ' area first, so we can set the price.'; render(); return; }
   if (!String(p.name || '').trim()) { p.msg = 'Please add your name.'; render(); return; }
   if (!state.user) { state.view = 'auth'; state.authMode = 'signin'; state.authMsg = 'Sign in or create an account to join the plan. Your choices are kept.'; render(); return; }
@@ -10915,6 +10907,8 @@ async function plJoin() {
     customerEmail: state.user.email || '',
     customerName: String(p.name).trim(),
     customerPhone: String(p.phone || '').trim(),
+    customerNote: String(p.customerNote || '').trim().slice(0, 2000),
+    msg: String(p.customerNote || '').trim().slice(0, 2000),
     plan: p.kind,
     status: 'active',
     options: p.kind === 'snow'
@@ -10935,6 +10929,8 @@ async function plJoin() {
     visitsPerMonth: c.visits || null,
     visitsPerWeek: c.visitsPerWeek || null,
     billingCycle: p.kind === 'lawn' ? c.billingCycle : null,
+    hourlyRate: c.planEst ? c.planEst.visit.rate : plRate(),
+    overheadPerVisit: c.planEst ? c.planEst.visit.overheadPerVisit : null,
     isEstimate: true,
     bossConfirmed: false,
     priority: p.kind === 'snow',
@@ -10952,6 +10948,7 @@ async function plJoin() {
 function plClick(btn, action) {
   const p = plState(); const ed = PL.ed;
   { const n1 = document.getElementById('plName'), n2 = document.getElementById('plPhone'); if (n1) p.name = n1.value; if (n2) p.phone = n2.value; }
+  { const nt = document.querySelector('[name="plCustomerNote"]'); if (nt) p.customerNote = nt.value; }
   if (action === 'pl-start') { plStart(btn.getAttribute('data-kind')); return; }
   if (action === 'pl-home') { p.joined = null; p.stage = 'info'; p.kind = ''; render(); return; }
   if (action === 'pl-job') { p.job = btn.getAttribute('data-job'); PL.ed = null; render(); return; }
@@ -11127,8 +11124,9 @@ function renderStep1() {
     <p class="text-forest/70 mt-2">You can pick more than one. After you choose your house, we estimate time and price from the yard size at $25 an hour per helper.</p>
     <div class="mt-6 flex flex-wrap gap-2" data-hn-grp="jobs">${chips}</div>
     ${jobFlag ? `<p class="mt-3 text-sm text-forest/70">${esc(jobFlag)}.</p>` : ''}
-    <label class="block mt-6 text-sm font-medium" data-hn-grp="note">Tell us more <span class="font-normal text-forest/50">(needed if you pick Other)</span>
-      <textarea name="jobNote" rows="4" class="mt-1.5 w-full rounded-2xl border border-forest/15 bg-paper px-3.5 py-3 text-sm" placeholder="Example: two-car driveway, packed snow, before 9am">${esc(d.jobNote)}</textarea>
+    <label class="block mt-6 text-sm font-medium" data-hn-grp="note">Notes or special requests for the boss <span class="font-normal text-forest/50">(needed if you pick Other)</span>
+      <span class="block text-xs font-normal text-forest/65 mt-0.5">Write us a quick note, like a short letter. We read every one before confirming your price.</span>
+      <textarea name="jobNote" rows="4" class="mt-1.5 w-full rounded-2xl border border-forest/15 bg-paper px-3.5 py-3 text-sm leading-relaxed" placeholder="Write us a quick note — gate codes, dogs, tricky spots, things to fix, or anything we should know before confirming your price...">${esc(d.jobNote)}</textarea>
     </label>
   </section>`;
 }
@@ -11701,12 +11699,12 @@ function renderActivityPanel(customer) {
 }
 function samplePreviewActivity() {
   const day = Date.parse('2026-11-30T16:10:00-06:00');
-  const alexHouses = { a: '4404 N Mulberry Dr', b: '4326 N Mulberry Dr' };
+  const alexHouses = { a: '123 Sample St', b: '1200 NW Briarcliff Pkwy' };
   return [
     { t: day + 0, typ: 'open_map', step: 2, label: 'the map' },
-    { t: day + 60 * 1000, typ: 'view_house', label: alexHouses.a, id: '88129' },
-    { t: day + 100 * 1000, typ: 'linger_house', label: alexHouses.a, id: '88129', dur: 40 },
-    { t: day + 102 * 1000, typ: 'switch_house', label: alexHouses.b, from: alexHouses.a, id: '88197' },
+    { t: day + 60 * 1000, typ: 'view_house', label: alexHouses.a, id: '' },
+    { t: day + 100 * 1000, typ: 'linger_house', label: alexHouses.a, id: '', dur: 40 },
+    { t: day + 102 * 1000, typ: 'switch_house', label: alexHouses.b, from: alexHouses.a, id: '' },
     { t: day + 180 * 1000, typ: 'open_step', step: 3, label: 'the who to hire step' },
     { t: day + 200 * 1000, typ: 'add_helper', label: 'Gabriel', id: 'gabriel' },
     { t: day + 260 * 1000, typ: 'remove_helper', label: 'Gabriel', id: 'gabriel' },
@@ -12130,7 +12128,7 @@ function customerFromSnap(doc) {
     activityLog: Array.isArray(d.activityLog) ? d.activityLog : [],
     activityUpdatedAt: d.activityUpdatedAt || null,
     testActivityLog: Array.isArray(d.testActivityLog) ? d.testActivityLog : [],
-    custsurname: !!d.custsurname,
+    specialCustomer: !!d.specialCustomer,
     reviewsByRequest: d.reviewsByRequest || {}
   };
 }
@@ -12336,6 +12334,7 @@ function renderAdmin() {
   if (state.adminTab === 'hours') return renderHoursEditor();
   if (state.adminTab === 'daysoff') return renderDaysOffEditor();
   if (state.adminTab === 'customers') return renderCustomers();
+  if (state.adminTab === 'housechecks' || state.adminTab === 'lawnplans') return window.HNAdmin ? HNAdmin.render(state.adminTab) : '<p class="p-6">House checks are not installed.</p>';
   const range = state.chartRange || 'week';
   const counted = countedRequests(range);
   const sum = revenueSummary(counted);
@@ -13040,8 +13039,8 @@ async function onClick(ev) {
         if (state.user && !state.draft.name) state.draft.name = (state.profile && state.profile.name) || '';
         if (state.user && !state.draft.email) state.draft.email = state.user.email || '';
         if (state.user && !state.draft.phone) state.draft.phone = (state.profile && state.profile.phone) || '';
-        maybeApplycustToNewRequest();
-        maybeAskcust();
+        maybeApplySpecialToNewRequest();
+        maybeAskSpecial();
         render();
         return;
       } else {
@@ -13049,8 +13048,8 @@ async function onClick(ev) {
         if (state.user && !state.draft.name) state.draft.name = (state.profile && state.profile.name) || '';
         if (state.user && !state.draft.email) state.draft.email = state.user.email || '';
         if (state.user && !state.draft.phone) state.draft.phone = (state.profile && state.profile.phone) || '';
-        maybeApplycustToNewRequest();
-        maybeAskcust();
+        maybeApplySpecialToNewRequest();
+        maybeAskSpecial();
       }
     } else if (view === 'mine') {
       state.view = state.user ? ((isBoss() && !bossInCustomerView()) ? 'admin' : 'mine') : 'auth';
@@ -13218,17 +13217,17 @@ async function onClick(ev) {
     render();
     return;
   }
-  if (action === 'cust-yes') {
-    state.custPromptOpen = false;
-    savecustPref(true).then(() => applycustDefaults()).then(() => {
+  if (action === 'special-yes') {
+    state.specialPromptOpen = false;
+    saveSpecialPref(true).then(() => applySpecialDefaults()).then(() => {
       if (state.view !== 'request') { state.view = 'request'; state.step = Math.max(state.step || 1, 1); }
       render();
     });
     return;
   }
-  if (action === 'cust-no') {
-    state.custPromptOpen = false;
-    savecustPref(false).then(() => render());
+  if (action === 'special-no') {
+    state.specialPromptOpen = false;
+    saveSpecialPref(false).then(() => render());
     return;
   }
   if (action === 'show-customer-house') {
@@ -13504,6 +13503,7 @@ function onInput(ev) {
   const name = el && el.name;
   if (!name) return;
   if (name === 'jobNote') { state.draft.jobNote = el.value; saveDraft(); return; }
+  if (name === 'plCustomerNote') { plState().customerNote = el.value; return; }
   if (name === 'helperNote') { state.draft.helperNote = clipHelperNote(el.value); saveDraft(); return; }
   if (name === 'reviewText') {
     const form = el.closest('form');
@@ -13613,7 +13613,7 @@ async function onChange(ev) {
     if (name === 'name') state.draft.name = el.value;
     if (name === 'email') state.draft.email = el.value;
     saveDraft();
-    if (state.view !== 'auth' && maybeAskcust()) render();
+    if (state.view !== 'auth' && maybeAskSpecial()) render();
     return;
   }
   if (name === 'jobType') {
@@ -13777,7 +13777,7 @@ function samplePreviewRequests() {
   const d1 = addDaysYmd(d0.year, d0.month, d0.day, 1);
   const d2 = addDaysYmd(d0.year, d0.month, d0.day, 2);
   const back = (n) => addDaysYmd(d0.year, d0.month, d0.day, -n);
-  const here = { lat: 39.173642, lng: -94.596525, address: '4326 N Mulberry Dr, Kansas City, MO 64116', zip: '64116', parcelId: '88197', area: 'Briarcliff West' };
+  const here = { lat: 39.173642, lng: -94.596525, address: '1200 NW Briarcliff Pkwy, Kansas City, MO 64116', zip: '64116', parcelId: '88197', area: 'Briarcliff West' };
   const nearby = { lat: 39.1706, lng: -94.5859, address: '1200 NW Briarcliff Pkwy, Kansas City, MO 64116', zip: '64116', area: 'Briarcliff & Claymont' };
   const east = { lat: 39.1620, lng: -94.5750, address: '4100 N Oak Trafficway, Kansas City, MO 64116', zip: '64116', area: 'River View' };
   const mk = (id, over, status, worker, types, labels, price, tip, pay, loc, name, slot, extra) => Object.assign({
@@ -13932,7 +13932,7 @@ window.__HireNearbyTest = {
     const base = {
       jobTypes: ['snow', 'shovel'],
       jobNote: 'Two-car driveway on N Mulberry. Packed snow.',
-      location: { lat: 39.173642, lng: -94.596525, address: '4326 N Mulberry Dr, Kansas City, MO 64116', zip: '64116', parcelId: '88197', area: 'Briarcliff West' },
+      location: { lat: 39.173642, lng: -94.596525, address: '1200 NW Briarcliff Pkwy, Kansas City, MO 64116', zip: '64116', parcelId: '88197', area: 'Briarcliff West' },
       zipInput: '64116',
       workerId: 'ezra',
       workerIds: ['ezra'],
@@ -13948,7 +13948,7 @@ window.__HireNearbyTest = {
       email: 'alex@example.com',
       phone: '816-555-0142',
       priceTouched: false,
-      house: { parcelId: '88197', area: 'Briarcliff West', zip: '64116', units: 0, address: '4326 N Mulberry Dr, Kansas City, MO 64116', street: '', lat: 39.173642, lng: -94.596525 }
+      house: { parcelId: '88197', area: 'Briarcliff West', zip: '64116', units: 0, address: '1200 NW Briarcliff Pkwy, Kansas City, MO 64116', street: '', lat: 39.173642, lng: -94.596525 }
     };
     state.draft = Object.assign(emptyDraft(), base, extras || {});
     if (state.draft.startMs && state.draft.endMs) {
@@ -14130,13 +14130,13 @@ window.__HireNearbyTest = {
   dayWindowFor,
   holidayRuleOn,
   workerAwayReason,
-  looksLikecustsurname,
+  looksLikeSpecialCustomer,
   helperRate,
   helperRateSum,
   helpersForCount,
-  applycustDefaults,
-  maybeAskcust,
-  custPref,
+  applySpecialDefaults,
+  maybeAskSpecial,
+  specialPref,
   recommendedBadge,
   workerSortIndex,
   parcelById,
@@ -14286,5 +14286,11 @@ function hnUiAfterRender() {
 
 boot();
 </script>
+  <script src="hn/hn-config.js"></script>
+  <script src="hn/hn-core.js"></script>
+  <script src="hn/hn-brain.js"></script>
+  <script src="hn/hn-log.js"></script>
+  <script src="hn/hn-helper.js"></script>
+  <script src="hn/hn-admin.js"></script>
 </body>
 </html>

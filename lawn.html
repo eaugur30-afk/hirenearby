@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Summer Lawn Plan | HireNearby</title>
+<meta name="description" content="Pick your house on the map, see your lawn and driveway measured, and get a monthly lawn plan price in Briarcliff, Kansas City.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,600;0,9..144,700;1,9..144,500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.css" crossorigin>
+<link rel="stylesheet" href="hn/lawn.css">
+<link rel="stylesheet" href="hn/hn.css">
+</head>
+<body>
+<noscript><div class="noscript"><h1>Summer Lawn Plan</h1><p>This page needs JavaScript. Please turn it on, or use the <a href="index.html">main site</a>.</p></div></noscript>
+
+<header class="top">
+  <div class="brand"><span class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C8.1 2 5 5.1 5 9c0 5.2 7 13 7 13s7-7.8 7-13c0-3.9-3.1-7-7-7Zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5Z"/></svg></span>HireNearby</div>
+  <a class="back" href="index.html">&larr; Main site</a>
+</header>
+<div class="info" id="info"></div>
+<div class="prog" id="prog" aria-hidden="false">
+  <div class="prog-track"><div class="prog-fill" id="progFill"></div></div>
+  <div class="prog-labels" id="progLabels"><span>Home</span><span>Plan</span><span>Schedule</span><span>Details</span></div>
+</div>
+
+<main class="wrap">
+<div class="stage-grid" id="steps">
+
+  <!-- STEP 0: FIND YOUR HOUSE -->
+  <section class="step active" data-step="0" aria-label="Find your house">
+    <h1 class="rise" style="--i:0">Find your house.</h1>
+    <p class="sub rise" style="--i:1">Zoom in on the map and tap your house. Your lawn and driveway fill in. You can also search your address.</p>
+    <form class="addr rise" style="--i:2" id="addrForm" autocomplete="off" novalidate>
+      <label for="addr">Or search an address</label>
+      <div class="addr-row"><div class="addr-box"><input id="addr" name="addr" type="text" inputmode="text" placeholder="4500 NW Normandy Ln" aria-autocomplete="list" aria-controls="sugg" aria-expanded="false"><ul class="sugg" id="sugg" role="listbox"></ul></div><button class="btn sm" type="submit">Search</button></div>
+      <div class="addr-msg" id="addrMsg" role="status"></div>
+    </form>
+    <div class="map rise" style="--i:3" id="map" role="region" aria-label="Neighborhood map. Drag or use the arrow keys to move, scroll or use the plus and minus keys to zoom. Tap your house, or press Enter to select the house in the middle.">
+      <div class="map-canvas" id="mapCanvas"></div>
+      <div class="chip2"><i></i><span id="chipTxt">Zoom in and find your house</span></div>
+      <div class="ctrl">
+        <button type="button" id="zin" aria-label="Zoom in"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+        <button type="button" id="zout" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+        <button type="button" id="zhome" aria-label="Show the whole neighborhood"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+        <button type="button" id="baseBtn" class="basebtn" aria-label="Map style: automatic. Tap to change.">Auto</button>
+      </div>
+      <div class="toast" id="toast" role="status" aria-live="polite"></div>
+      <div class="sheet" id="sheet" aria-live="polite">
+        <b class="ad" id="shAddr"></b>
+        <div class="none-note" id="noneNote">We have not measured this house yet. We noted it, and the boss will add it. Try one of the teal houses, or <a href="index.html">ask for a quote on the main site</a>.</div>
+        <div class="sh-wrap"><div class="mnote" id="mNote"><span class="sp"></span>Measuring your yard from the photo…</div>
+        <div class="sh-stats">
+          <div class="ss" id="st0"><b><span id="nLawn">0</span></b><span class="lb"><i style="background:#D63E34"></i><span>sq ft of lawn</span></span></div>
+          <div class="ss" id="st1"><b><span id="nDrive">0</span></b><span class="lb"><i style="background:#3266F0"></i><span id="driveLbl">sq ft of driveway and walks</span></span></div>
+          <div class="ss" id="st2"><b id="nTime">0 min</b><span class="lb"><i style="background:var(--teal)"></i><span>time per visit</span></span></div>
+        </div></div>
+        <div class="go"><small class="mt" id="shMeta"></small><button class="btn" id="go1b" disabled>Choose a plan</button></div>
+        <button type="button" class="flagbtn" id="flagBtn">Something look wrong?</button>
+      </div>
+      <div class="loading" id="mapLoad" role="status">Loading the neighborhood map…</div>
+    </div>
+    <div class="pickhint" id="pickHint"><strong>Zoom in and find your house, then tap it.</strong>The teal houses are the ones we have measured so far. Tap one and the lawn and driveway fill in. Other houses can be tapped too, but they do not have an outline yet.</div>
+    <div class="legend" id="legend" style="display:none"><span><i style="background:#D63E34"></i>Lawn</span><span><i style="background:#3266F0"></i>Driveway</span><span><i style="background:#A84AD6"></i>Paths</span></div>
+    <div class="nav"><span></span><button class="btn" id="go1" disabled>Choose a plan</button></div>
+  </section>
+
+  <!-- STEP 1: PLAN -->
+  <section class="step" data-step="1" aria-label="Choose a plan">
+    <h1 class="rise" style="--i:0">Pick your plan.</h1>
+    <p class="sub rise" style="--i:1">Both plans are priced for your lawn size. Change it any time.</p>
+    <div class="plans rise" style="--i:2" role="group" aria-label="Plans">
+      <button class="plan" data-plan="basic" aria-pressed="true">
+        <h3>Basic</h3><div class="from">from <b data-pv="basic">$0</b> / visit</div>
+        <ul><li><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>Mow your whole lawn</li><li><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>Blow off the driveway and walks</li></ul>
+      </button>
+      <button class="plan" data-plan="premium" aria-pressed="false">
+        <span class="badge">Most popular</span>
+        <h3>Premium</h3><div class="from">from <b data-pv="premium">$0</b> / visit</div>
+        <ul><li><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>Everything in Basic</li><li><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>Weed whip the edges and fences</li></ul>
+      </button>
+    </div>
+    <div class="tag rise" style="--i:3">Prices are estimates from your measured lawn. The boss confirms the final price before your first visit.</div>
+    <div class="nav"><button class="btn ghost" data-back>Back</button><button class="btn" id="go3">Continue</button></div>
+  </section>
+
+  <!-- STEP 2: SCHEDULE -->
+  <section class="step" data-step="2" aria-label="Choose visits and billing">
+    <h1 class="rise" style="--i:0">How often should we come?</h1>
+    <p class="sub rise" style="--i:1">Pick any number of visits, per week or per month. No cap.</p>
+    <div class="row rise" style="--i:2">
+      <div><p class="lbl">Visits</p>
+        <div class="stepper"><button id="minus" aria-label="Fewer visits">−</button><input id="visitN" type="number" min="1" step="1" inputmode="numeric" value="1" aria-label="Number of visits"><button id="plus" aria-label="More visits">+</button></div>
+        <div class="seg" id="segPer" style="margin-top:10px"><button data-per="week" aria-pressed="true">per week</button><button data-per="month" aria-pressed="false">per month</button></div>
+      </div>
+      <div><p class="lbl">Billing</p>
+        <div class="seg" id="segBill"><button data-bill="weekly" aria-pressed="true">Weekly</button><button data-bill="monthly" aria-pressed="false">Monthly</button></div>
+        <p style="color:var(--mute);font-size:14px;margin:12px 2px 0" id="billNote"></p>
+      </div>
+    </div>
+    <div class="total rise" style="--i:3"><div><div class="lbl2">Estimated total</div><div class="big" aria-live="polite"><span id="price">$0</span><small> / month</small></div><div class="weekline">about <span id="wkNum">$0</span> a week</div></div><div class="side" id="sideNote"></div></div>
+    <div class="tag">This is an estimate. The boss confirms the final price before your first visit.</div>
+    <div class="nav"><button class="btn ghost" data-back>Back</button><button class="btn" id="go4">Continue</button></div>
+  </section>
+
+  <!-- STEP 3: DETAILS -->
+  <section class="step" data-step="3" aria-label="Your details">
+    <h1 class="rise" style="--i:0">Almost done.</h1>
+    <p class="sub rise" style="--i:1">Tell us who to look for. We will confirm your first visit by text, call or email.</p>
+    <form class="rise" style="--i:2" id="signForm" autocomplete="on" novalidate>
+      <label class="field" id="fName"><span>Name</span><input id="name" name="name" autocomplete="name" placeholder="First and last name" maxlength="80"></label>
+      <div class="two">
+        <label class="field" id="fPhone"><span>Phone</span><input id="phone" name="phone" type="tel" autocomplete="tel" placeholder="(816) 555-0123" maxlength="30"></label>
+        <label class="field" id="fEmail"><span>Email</span><input id="email" name="email" type="email" autocomplete="email" placeholder="you@example.com" maxlength="120"></label>
+      </div>
+      <label class="field"><span>Anything we should know? (gate code, dogs)</span><textarea id="notes" name="notes" maxlength="400"></textarea></label>
+      <div class="hp" aria-hidden="true"><label>Leave this empty<input id="hpCheck" name="hp_check_7" tabindex="-1" autocomplete="off"></label></div>
+      <p class="consent">We only use your name and contact info to reach you about your lawn plan.</p>
+      <p class="err" id="err" role="alert"></p>
+    </form>
+    <div class="nav"><button class="btn ghost" data-back>Back</button><button class="btn" id="go5">Join the Summer Lawn Plan</button></div>
+  </section>
+
+  <!-- STEP 4: DONE -->
+  <section class="step" data-step="4" aria-label="Signed up" style="text-align:center">
+    <svg class="ring" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="46"/><path d="M30 52l14 14 27-30"/></svg>
+    <h1 class="rise" style="--i:0" id="doneTitle">You are signed up.</h1>
+    <p class="sub rise" style="--i:1;margin-left:auto;margin-right:auto" id="doneSub">The boss will contact you to confirm your first visit.</p>
+    <div class="summary rise" style="--i:2" id="summary"></div>
+    <div class="nav" style="justify-content:center;gap:10px 18px;flex-wrap:wrap"><a class="btn ghost" href="index.html" style="white-space:nowrap;text-decoration:none">Back to the main site</a><button class="btn" id="again" style="white-space:nowrap">Start over</button></div>
+  </section>
+
+</div>
+</main>
+
+<footer class="foot"><div class="links" id="foot"></div><div>Map photos: Esri, Maxar, Earthstar Geographics. Lot lines: City of Kansas City, Clay &amp; Platte County GIS.</div></footer>
+
+<!-- the "Something look wrong?" report box -->
+<div class="modal" id="flagModal" role="dialog" aria-modal="true" aria-labelledby="flagTitle">
+  <div class="modal-card">
+    <h2 id="flagTitle">Something look wrong?</h2>
+    <p class="addr-line" id="flagAddr"></p>
+    <form id="flagForm" novalidate>
+      <fieldset class="checks"><legend>What looks off? (pick any)</legend>
+        <label><input type="checkbox" name="kind" value="lawn">The lawn (red) is wrong</label>
+        <label><input type="checkbox" name="kind" value="driveway">The driveway (blue) is wrong</label>
+        <label><input type="checkbox" name="kind" value="walks">The walks or paths (purple) are wrong</label>
+        <label><input type="checkbox" name="kind" value="wrong_house">This is not my house</label>
+        <label><input type="checkbox" name="kind" value="photo">The photo looks old</label>
+        <label><input type="checkbox" name="kind" value="other">Something else</label>
+      </fieldset>
+      <label for="flagNote" style="font-size:13px;font-weight:600;color:var(--mute)">Tell us more (optional)</label>
+      <textarea id="flagNote" maxlength="300" placeholder="For example: the back yard is cut off"></textarea>
+      <div class="count"><span id="flagCount">0</span>/300</div>
+      <p class="tag" style="margin-top:8px">Please do not type phone numbers or passwords here. The boss will look at your house on the map and fix it.</p>
+      <p class="modal-msg" id="flagMsg" role="status"></p>
+      <div class="nav"><button type="button" class="btn ghost" id="flagCancel">Cancel</button><button type="submit" class="btn" id="flagSend">Send</button></div>
+    </form>
+  </div>
+</div>
+
+<!-- libraries (same versions as the main site) -->
+<script src="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.js" crossorigin></script>
+<script src="https://www.gstatic.com/firebasejs/11.0.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore-compat.js"></script>
+<!-- our code. Order matters. -->
+<script src="hn/hn-config.js"></script>
+<script src="hn/hn-firebase.js"></script>
+<script src="hn/hn-core.js"></script>
+<script src="hn/hn-basemap.js"></script>
+<script src="hn/hn-map.js"></script>
+<script src="hn/hn-brain.js"></script>
+<script src="hn/hn-log.js"></script>
+<script src="hn/hn-lawn.js"></script>
+<script src="hn/hn-helper.js"></script>
+</body>
+</html>

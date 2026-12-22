@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>HireNearby map self-check</title>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.css" crossorigin>
+<style>
+  body{margin:0;background:#f6f1e7;color:#0f3d33;font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  main{max-width:760px;margin:0 auto;padding:22px 16px 60px}
+  h1{font-size:24px;margin:0 0 4px}
+  p.sub{margin:0 0 16px;color:#46635b}
+  #summary{font-size:22px;font-weight:700;border-radius:14px;padding:14px 16px;margin:0 0 16px;background:#e7e1d3}
+  #summary.good{background:#d4efe3;color:#0b5a3a} #summary.bad{background:#fbd9d4;color:#8a1c0e}
+  ul{list-style:none;margin:0;padding:0} li{display:flex;gap:10px;padding:9px 12px;border-radius:10px;margin:0 0 6px;background:#fff}
+  li b{flex:none;width:58px;font-size:12px;letter-spacing:.06em;text-transform:uppercase;padding-top:2px}
+  li.pass b{color:#0b7a4b} li.fail{background:#fff0ed} li.fail b{color:#b3261e} li.skip b,li.note b{color:#8a6a00}
+  li small{display:block;color:#5d746d;font-size:13px;word-break:break-word}
+  #mapbox{position:absolute;left:-9999px;top:0;width:360px;height:260px}
+  .foot{margin-top:18px;color:#5d746d;font-size:13px}
+</style>
+</head>
+<body>
+<main>
+  <h1>HireNearby map self-check</h1>
+  <p class="sub">This page only reads files. It never writes to your database. Open it after you publish, and make sure it says ALL GOOD.</p>
+  <div id="summary">Checking&hellip;</div>
+  <ul id="out"></ul>
+  <p class="foot">If something is red, read the gray line under it. The step-by-step fixes are in README-FIRST.txt. You can delete this page from the site whenever you like.</p>
+</main>
+<div id="mapbox" aria-hidden="true"></div>
+
+<script src="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.js" crossorigin></script>
+<script src="https://www.gstatic.com/firebasejs/11.0.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore-compat.js"></script>
+<script src="hn/hn-config.js"></script>
+<script src="hn/hn-firebase.js"></script>
+<script src="hn/hn-core.js"></script>
+<script src="hn/hn-basemap.js"></script>
+<script src="hn/hn-map.js"></script>
+<script src="hn/hn-brain.js"></script>
+<script src="hn/hn-log.js"></script>
+<script>
+(function () {
+  'use strict';
+  var out = document.getElementById('out'), summary = document.getElementById('summary');
+  var counts = { pass: 0, fail: 0, skip: 0, note: 0 }, lines = [];
+  function add(kind, title, detail) {
+    counts[kind]++; lines.push({ kind: kind, title: title, detail: detail || '' });
+    var li = document.createElement('li'); li.className = kind;
+    li.innerHTML = '<b>' + { pass: 'OK', fail: 'PROBLEM', skip: 'SKIPPED', note: 'NOTE' }[kind] + '</b><span></span>';
+    var sp = li.querySelector('span'); sp.textContent = title;
+    if (detail) { var sm = document.createElement('small'); sm.textContent = detail; sp.appendChild(sm); }
+    out.appendChild(li);
+  }
+  function check(cond, title, whyNot) { add(cond ? 'pass' : 'fail', title, cond ? '' : whyNot); return !!cond; }
+  function get(url) { return fetch(url, { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }); }
+  var RAW = window.HN_CONFIG || {}, base = RAW.dataBase || 'hn/data/', parcelsUrl = RAW.parcelsUrl || 'data/briarcliff.json';
+
+  function finish() {
+    var bad = counts.fail;
+    summary.className = bad ? 'bad' : 'good';
+    summary.textContent = bad ? (bad + ' PROBLEM' + (bad === 1 ? '' : 'S') + ' FOUND. Read the red lines.') : ('ALL GOOD. ' + counts.pass + ' checks passed' + (counts.skip ? ', ' + counts.skip + ' skipped' : '') + '.');
+    window.__selftest = { pass: counts.pass, fail: counts.fail, skip: counts.skip, note: counts.note, lines: lines, done: true };
+  }
+
+  function mapTest(D) {
+    return new Promise(function (resolve) {
+      var gl = null; try { var cv = document.createElement('canvas'); gl = cv.getContext('webgl2') || cv.getContext('webgl'); } catch (e) { gl = null; }
+      if (!window.maplibregl) { add('fail', 'The map library (MapLibre) loaded', 'unpkg.com did not answer. Check the internet connection and the <script> line in lawn.html.'); return resolve(); }
+      add('pass', 'The map library (MapLibre) loaded', window.maplibregl.getVersion ? 'version ' + window.maplibregl.getVersion() : '');
+      if (!gl) { add('skip', 'The map starts and a house can be picked', 'This browser has no WebGL, so the map cannot run here. Try another browser or phone. (The lawn page then falls back to a plain list, so visitors are not stuck.)'); return resolve(); }
+      var ctrl, done = false, t0 = Date.now();
+      function end(kind, title, detail) { if (done) return; done = true; clearTimeout(slow); add(kind, title, detail); try { ctrl && ctrl.destroy && ctrl.destroy(); } catch (e) { /* ignore */ } resolve(); }
+      var slow = setTimeout(function () { end('fail', 'The map starts and a house can be picked', 'The map did not get ready in 25 seconds. The map photos come from Esri (server.arcgisonline.com); check the connection, then reload this page.'); }, 25000);
+      try {
+        ctrl = HNMap.create({ maplibregl: window.maplibregl, container: document.getElementById('mapbox'), style: HNBase.styleWithImagery(), homes: D.homes, outlines: D.outlines, parcels: D.parcels, buildings: D.buildings,
+          bounds: D.bounds, labelLayers: HNBase.roadLabelLayers(), offsets: D.offsets, reduceMotion: true, padding: { top: 20, bottom: 20, left: 20, right: 20 } });
+      } catch (e) { return end('fail', 'The map starts and a house can be picked', 'HNMap.create stopped: ' + (e && e.message)); }
+      var picked = false;
+      ctrl.on('error', function (e) { /* a missing map photo tile is not fatal; only report if it never gets ready */ });
+      ctrl.on('select', function (info) { picked = !!info; });
+      ctrl.on('revealed', function () { end(picked ? 'pass' : 'fail', 'The map starts and a house can be picked', picked ? 'picked 4500 NW Normandy Ln and the outline drew in ' + (Date.now() - t0) + ' ms' : 'the outline drew but the house was not reported as picked'); });
+      ctrl.on('ready', function () {
+        var okPick = false; try { okPick = ctrl.selectPid('83842', { from: 'api', instant: true }); } catch (e) { return end('fail', 'The map starts and a house can be picked', 'selectPid stopped: ' + (e && e.message)); }
+        if (!okPick) end('fail', 'The map starts and a house can be picked', 'The map could not pick lot 83842 (4500 NW Normandy Ln). Is data/briarcliff.json the right file?');
+      });
+    });
+  }
+
+  function run() {
+    /* 1. the scripts */
+    check(window.HN && typeof HN.createFinder === 'function' && typeof HN.perVisit === 'function', 'hn-core.js loaded', 'hn/hn-core.js did not load. Check that the hn folder is next to this page.');
+    check(window.HN && typeof HN.createBrain === 'function', 'hn-brain.js loaded', 'hn/hn-brain.js did not load.');
+    check(window.HNLog && typeof HNLog.create === 'function', 'hn-log.js loaded', 'hn/hn-log.js did not load.');
+    check(window.HNMap && typeof HNMap.create === 'function', 'hn-map.js loaded', 'hn/hn-map.js did not load.');
+    check(window.HNBase && typeof HNBase.styleWithImagery === 'function', 'hn-basemap.js loaded', 'hn/hn-basemap.js did not load.');
+    check(!!window.HN_CONFIG, 'hn-config.js loaded', 'hn/hn-config.js did not load.');
+    if (!(window.HN && HN.createFinder && window.HNMap && window.HNBase && window.HN_CONFIG)) return Promise.resolve();
+
+    /* 2. the data files */
+    return Promise.all([get(base + 'homes.json'), get(base + 'outlines.json'), get(base + 'offsets.json').catch(function () { return { dxM: 0, dyM: 0, homes: {} }; }), get(parcelsUrl)]).then(function (r) {
+      var homes = r[0], outl = r[1], offs = r[2], pj = r[3];
+      check(homes && Array.isArray(homes.homes) && homes.homes.length >= 600, 'homes.json has the houses (' + (homes && homes.homes ? homes.homes.length : 0) + ')', 'hn/data/homes.json is missing houses. It should list 610 or more.');
+      check(homes.count === homes.homes.length, 'homes.json count matches the list', 'count says ' + homes.count + ' but the list has ' + homes.homes.length + '. The file may have been cut off while copying.');
+      var feats = outl && outl.features || [], gr = feats.filter(function (f) { return f.properties.kind === 'grass'; }).length;
+      check(gr === homes.homes.length, 'outlines.json has a lawn outline for every house (' + gr + ')', 'outlines.json has ' + gr + ' lawn outlines but homes.json lists ' + homes.homes.length + '. Copy both files from the pack again.');
+      var bySq = {}; feats.forEach(function (f) { if (f.properties.kind === 'grass') bySq[f.properties.n] = f.properties.sqft; });
+      var mism = homes.homes.filter(function (h) { return Math.abs((bySq[h.n] || 0) - h.grass) > 1; }).length;
+      check(mism === 0, 'lawn sizes in homes.json match the outlines', mism + ' houses differ between homes.json and outlines.json. Copy both files from the pack again.');
+      check(String(homes.dataVersion || '') !== '' && homes.dataVersion === outl.dataVersion, 'data version is the same in both files (' + homes.dataVersion + ')', 'homes.json says ' + homes.dataVersion + ' but outlines.json says ' + outl.dataVersion + '. They must come from the same pack.');
+      var parcels = pj && pj.parcels && pj.parcels.features || [];
+      check(parcels.length > 1000, 'the main site\'s map file loaded (' + parcels.length + ' lots)', parcelsUrl + ' did not load or has no lots. The lawn page uses the same file as the main site.');
+      var D = { homes: homes, outlines: outl, offsets: offs, parcels: parcels, buildings: pj.buildings && pj.buildings.features || [], bounds: pj.bounds };
+
+      /* 3. address finder, prices, helper brain, log record */
+      var finder = HN.createFinder({ parcels: parcels, homes: homes.homes });
+      var s = finder.suggest('4500 NW Normandy', 5), h = s.filter(function (x) { return x.pid === '83842'; })[0];
+      check(!!h && h.outlined && h.grass > 8000, 'address search finds 4500 NW Normandy Ln with its measurements', 'The finder did not return lot 83842 with a lawn size. Check that data/briarcliff.json is the main site\'s current file.');
+      var row = finder.byPid('83842'), st = row && HN.statsOf(row), pv = st ? HN.perVisit(st, 'basic', RAW) : 0, pp = st ? HN.perVisit(st, 'premium', RAW) : 0;
+      check(pv > 5 && pv < 300 && pp >= pv, 'prices come out sensible (Basic $' + pv + ', Premium $' + pp + ' per visit for that house)', 'Prices look wrong. Check hourlyRate and the minutes settings in hn/hn-config.js.');
+      var sel = null, mk = function () { return HN.createBrain({ cfg: RAW, finder: finder, getSelected: function () { return sel; }, getStep: function () { return 1; } }); };
+      var b = mk().say('hello'); sel = finder.byHome(186); var a = mk().say('the driveway looks too short');
+      check(a && a.intent === 'flag' && b && b.intent === 'greet', 'the Helper understands "hello" and "the driveway looks too short"', 'The Helper brain gave unexpected answers (' + (a && a.intent) + ', ' + (b && b.intent) + ').');
+      var made = HN.makeLogDoc({ type: 'flag', kind: 'driveway', homeN: 186, parcelId: '83842', address: '4500 NW Normandy Ln', note: 'too short', sid: HN.newSid(), dv: homes.dataVersion });
+      check(!!made.data && HN.validLogDoc(made.id, made.data, true) === '', 'a "something looks wrong" record is built and passes its own checks', 'makeLogDoc failed: ' + (made.error || ''));
+
+      /* 4. database settings (no reading, no writing) */
+      var fc = window.HN_FIREBASE_CONFIG || {};
+      if (!fc.projectId || !fc.apiKey) add('fail', 'hn/hn-firebase.js has the database settings', 'hn/hn-firebase.js is still blank. Copy the firebase settings (apiKey, authDomain, projectId, ...) from CONFIG.firebase in index.html into it. Without this the lawn page cannot save sign-ups or reports.');
+      else add('pass', 'hn/hn-firebase.js has the database settings', 'project: ' + fc.projectId);
+      if (window.firebase && window.firebase.firestore) add('pass', 'The Firebase library loaded'); else add('fail', 'The Firebase library loaded', 'www.gstatic.com did not answer, or the <script> lines are missing in lawn.html.');
+      add('note', 'Not tested here: saving to the database', 'This page never writes. To test saving, open lawn.html, pick a house, tap "Something look wrong?", send it, then look in the boss dashboard under House checks. See README-FIRST.txt step 8.');
+
+      /* 5. settings worth a look */
+      add('note', RAW.phone ? 'A phone number is set, so Call and Text buttons show' : 'No phone number is set, so Call and Text buttons are hidden', RAW.phone ? 'Make sure a parent or guardian said it is OK to show this number.' : 'This is fine. Fill in phone in hn/hn-config.js only when a parent or guardian says OK.');
+      add('note', RAW.assistantEndpoint ? 'The optional smart AI is turned ON' : 'The optional smart AI is off (the built-in Helper is used)', RAW.assistantEndpoint ? 'It talks to ' + RAW.assistantEndpoint : 'This is the normal setting.');
+      add('note', RAW.logChats ? 'The Helper also saves questions it could not answer' : 'The Helper does not save chat questions', RAW.logChats ? 'Numbers and emails are blanked out first, at most 5 per visit.' : 'Only picked houses and "looks wrong" reports are saved.');
+      return mapTest(D);
+    });
+  }
+
+  run().catch(function (e) { add('fail', 'The self-check ran to the end', 'It stopped with: ' + (e && e.message) + '. Most often a file in the hn folder or data/briarcliff.json is missing from the site.'); }).then(finish);
+})();
+</script>
+</body>
+</html>
