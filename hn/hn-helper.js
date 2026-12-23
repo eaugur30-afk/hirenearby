@@ -40,7 +40,14 @@
         '<p class="hnh-note">Chats can be saved so we can fix map mistakes. Don\u2019t share phone numbers or passwords here.</p></section>';
     doc.body.appendChild(rootEl);
     var fab = rootEl.querySelector('.hnh-fab'), panel = rootEl.querySelector('.hnh-panel'), logEl = rootEl.querySelector('.hnh-log'), chipsEl = rootEl.querySelector('.hnh-chips'),
-      form = rootEl.querySelector('.hnh-form'), input = form.querySelector('input'), tipEl = null;
+      form = rootEl.querySelector('.hnh-form'), input = form.querySelector('input'), tipEl = null, tipTimer = null;
+
+    /* the little "Need help finding your house?" bubble must never stay in the way */
+    function hideTip(remember) {
+      if (tipTimer) { clearTimeout(tipTimer); tipTimer = null; }
+      if (tipEl) { tipEl.remove(); tipEl = null; }
+      if (remember) store(TIP_KEY, '1');
+    }
 
     function scrollDown() { logEl.scrollTop = logEl.scrollHeight; }
     function remember() { store(CHAT_KEY, JSON.stringify({ m: history.slice(-24), c: lastChips })); }
@@ -154,7 +161,7 @@
 
     /* ---------- opening and closing ---------- */
     function open() {
-      if (tipEl) { tipEl.remove(); tipEl = null; store(TIP_KEY, '1'); }
+      hideTip(true);
       panel.hidden = false; rootEl.classList.add('hnh-open'); fab.setAttribute('aria-expanded', 'true'); store(OPEN_KEY, '1');
       ensureBrain().then(function (b) {
         if (!logEl.children.length) { var r = b.greeting(); addMsg('b', r.text); setChips(r.chips); }
@@ -181,8 +188,9 @@
         if (!panel.hidden || host.getSelected() || store(TIP_KEY)) return;
         tipEl = el('div', 'hnh-tip'); tipEl.appendChild(doc.createTextNode('Need help finding your house? '));
         var a = el('a', '', 'Ask me'); a.addEventListener('click', open); tipEl.appendChild(a);
-        var x = el('button', '', '\u00d7'); x.type = 'button'; x.setAttribute('aria-label', 'Dismiss'); x.addEventListener('click', function () { tipEl.remove(); tipEl = null; store(TIP_KEY, '1'); }); tipEl.appendChild(x);
+        var x = el('button', '', '\u00d7'); x.type = 'button'; x.setAttribute('aria-label', 'Dismiss'); x.addEventListener('click', function () { hideTip(true); }); tipEl.appendChild(x);
         rootEl.appendChild(tipEl);
+        tipTimer = setTimeout(function () { hideTip(true); }, 12000);   /* it goes away by itself so it never covers prices or buttons */
       }, 22000);
     }
 
@@ -190,6 +198,7 @@
       open: open, close: close, say: send, root: rootEl,
       /* the page tells the Helper that a house was picked (tap, search, or by the Helper itself) */
       notifySelected: function (info, from) {
+        hideTip(true);
         if (panel.hidden || from === 'helper') { if (from === 'helper' && !panel.hidden) { /* the Helper already said it */ } return; }
         ensureBrain().then(function (b) { handle(b.onSelected(info)); });
       },

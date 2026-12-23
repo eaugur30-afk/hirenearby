@@ -20,11 +20,13 @@ window.HN_CONFIG = {
   weeksPerMonth: 4.33,             /* same number the main site uses (LAWN_QUOTE_SETTINGS.weeksPerMonth) */
   overheadPerVisit: 5,             /* gas and equipment, added to every visit. Same as the main site (gasPerVisit 2 + toolsPerVisit 3). Use 0 to turn it off. */
 
-  /* Optional smarter AI for the Helper (see worker/README.txt). Leave '' to use the free built-in Helper. */
+  /* Optional smarter AI for the Helper (see worker/README.txt). Leave '' to use the free built-in Helper.
+     BEFORE you turn this on, update privacy.html ("The Helper chat"): what people type would then leave their browser. */
   assistantEndpoint: '',
 
   /* false = the Helper saves only (a) which house someone picked and (b) "this outline looks wrong" reports.
-     true  = it ALSO saves the questions the Helper could not answer (5 per visit at most; numbers and emails are blanked out first). */
+     true  = it ALSO saves the questions the Helper could not answer (5 per visit at most; numbers and emails are blanked out first).
+     BEFORE you turn this on, update privacy.html ("The Helper chat"), because it says right now that chats are not saved. */
   logChats: false,
 
   /* Where the data files live, relative to the page. Change only if you move the hn folder. */

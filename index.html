@@ -4,40 +4,30 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#0F3D33" />
-  <meta name="description" content="Hire help near you. Pick a job, drop a pin, choose a person, and pay in cash or Venmo." />
-  <title>HireNearby — Hire help near you</title>
+  <meta name="description" content="Lawn mowing, snow shoveling and yard help in Briarcliff, Kansas City. See your price on a map, then pay in cash or Venmo." />
+  <title>HireNearby — Hire help near you in Briarcliff, Kansas City</title>
+  <link rel="canonical" href="https://hirenearbykc.xyz/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="HireNearby" />
+  <meta property="og:title" content="HireNearby — Hire help near you" />
+  <meta property="og:description" content="Lawn mowing, snow shoveling and yard help in Briarcliff, Kansas City. See your price on a map, then pay in cash or Venmo." />
+  <meta property="og:url" content="https://hirenearbykc.xyz/" />
+  <meta property="og:image" content="https://hirenearbykc.xyz/photos/share.jpg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="HireNearby: Hire help near you. Lawn mowing, snow shoveling and yard help in Briarcliff, Kansas City." />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="HireNearby — Hire help near you" />
+  <meta name="twitter:description" content="Lawn mowing, snow shoveling and yard help in Briarcliff, Kansas City. See your price on a map, then pay in cash or Venmo." />
+  <meta name="twitter:image" content="https://hirenearbykc.xyz/photos/share.jpg" />
+  <link rel="apple-touch-icon" href="photos/icon-180.png" />
+  <noscript><style>#app{display:none}</style></noscript>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"LocalBusiness","name":"HireNearby","url":"https://hirenearbykc.xyz/","telephone":"+1-816-812-5087","image":"https://hirenearbykc.xyz/photos/share.jpg","description":"Lawn mowing, snow shoveling and yard help in Briarcliff, Kansas City.","areaServed":{"@type":"Place","name":"Briarcliff, Kansas City, MO"}}</script>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect rx='8' width='32' height='32' fill='%230F3D33'/%3E%3Ccircle cx='16' cy='13' r='5' fill='%23F3EEE4'/%3E%3Cpath d='M16 18c-5 0-8 3.5-8 6h16c0-2.5-3-6-8-6z' fill='%23F3EEE4'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,600;0,9..144,700;1,9..144,500&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.css" crossorigin="" />
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          colors: {
-            cream: '#F3EEE4',
-            paper: '#FBFAF7',
-            ink: '#14221F',
-            forest: '#0F3D33',
-            teal: '#1A7A6D',
-            gold: '#B8893E',
-            sand: '#E8DFD0',
-            mist: '#D9E2DD'
-          },
-          fontFamily: {
-            display: ['Fraunces', 'Georgia', 'serif'],
-            sans: ['DM Sans', 'system-ui', 'sans-serif']
-          },
-          boxShadow: {
-            card: '0 1px 2px rgba(20,34,31,.06), 0 12px 32px -16px rgba(20,34,31,.18)',
-            lift: '0 10px 30px -18px rgba(15,61,51,.35)'
-          }
-        }
-      }
-    };
-  </script>
   <style>
     html, body { background: #F3EEE4; }
     body {
@@ -331,8 +321,12 @@
     /* ===== end pre-launch UI polish ===== */
   </style>
   <link rel="stylesheet" href="hn/hn.css" />
+  <!-- Page styling: hn/tw.css is the compiled Tailwind CSS for this page (colors and fonts come from the settings the page used before).
+       Brand-new Tailwind classes only get a style after hn/tw.css is rebuilt, so ask Claude to rebuild it when you add one. -->
+  <link rel="stylesheet" href="hn/tw.css" />
 </head>
 <body class="bg-cream text-ink font-sans antialiased">
+  <noscript><div style="max-width:32rem;margin:0 auto;padding:3rem 1.5rem;font-family:system-ui,sans-serif;color:#14221F"><h1 style="font-size:1.5rem;margin:0 0 .75rem">HireNearby</h1><p style="line-height:1.6;margin:0">This page needs JavaScript to show the map and prices. Please turn it on, or call or text <a href="tel:8168125087" style="color:#0F3D33">816-812-5087</a>.</p></div></noscript>
   <div id="app">
     <div class="min-h-[100dvh] grid place-items-center p-6">
       <p class="text-forest/70">Loading HireNearby…</p>
@@ -410,13 +404,13 @@ const LAWN_QUOTE_SETTINGS = {
    ============================================================ */
 const CONFIG = {
   brandName: 'HireNearby',
-  // Briarcliff lots and houses for the map (made from public data, see SETUP.md).
+  // Briarcliff lots and houses for the map (made from public city data).
   mapDataUrl: 'data/briarcliff.json',
   tagline: 'Hire help near you.',
   taglineLong: 'Pick a job, drop a pin on the map, choose a person and a time, and pay them in cash or Venmo when the work is done.',
 
   // Sign-in emails that can open the boss dashboard (Ezra Augur).
-  // Use lowercase. Put the SAME emails in the Firestore rules (see SETUP.md).
+  // Use lowercase. Put the SAME emails in the Firestore rules (see firestore.rules).
   // The website only hides the dashboard. The rules are what actually protect the data.
   adminEmails: [
     'eaugur30@ncblazers.org'
@@ -6869,7 +6863,7 @@ function attachAuth() {
       console.warn('profile', err);
       state.profile = { email: user.email, name: '', phone: '', role: isAdminEmail(user.email) ? 'admin' : 'customer' };
       if (err && err.code === 'permission-denied') {
-        state.banner = 'Could not save your profile yet. If you own this site, paste the Firestore rules from SETUP.md into Firebase.';
+        state.banner = 'Could not save your profile yet. If you own this site, paste the Firestore rules from firestore.rules into Firebase.';
         state.bannerTone = 'warn';
       }
     }
@@ -6966,7 +6960,7 @@ function listenMine() {
     }, err => {
       console.warn('mine', err);
       if (err.code === 'permission-denied') {
-        state.banner = 'Requests could not be loaded. If you own this site, paste the Firestore rules from SETUP.md into Firebase.';
+        state.banner = 'Requests could not be loaded. If you own this site, paste the Firestore rules from firestore.rules into Firebase.';
         state.bannerTone = 'warn';
         render();
       }
@@ -6983,7 +6977,7 @@ function listenAdmin() {
     }, err => {
       console.warn('admin', err);
       if (err.code === 'permission-denied') {
-        state.banner = 'The dashboard cannot read requests yet. Put your login email in the Firestore rules and paste those rules into Firebase. See SETUP.md.';
+        state.banner = 'The dashboard cannot read requests yet. Put your login email in the Firestore rules and paste those rules into Firebase. See firestore.rules.';
         state.bannerTone = 'warn';
         render();
       }
@@ -7011,7 +7005,7 @@ function listenCustomers() {
     }, err => {
       console.warn('customers', err);
       if (err.code === 'permission-denied') {
-        state.customersErr = 'Could not load the customer list. If you have not pasted the v3 Firestore rules yet, paste them from SETUP.md — those rules already let the boss read hire_users.';
+        state.customersErr = 'Could not load the customer list. If you have not pasted the v3 Firestore rules yet, paste them from firestore.rules — those rules already let the boss read hire_users.';
       } else {
         state.customersErr = 'Could not load the customer list right now.';
       }
@@ -8471,7 +8465,7 @@ async function submitRequest() {
   } catch (err) {
     state.saving = false;
     if (err && err.code === 'permission-denied') {
-      state.formErr = 'The request could not be saved. If you own this site, paste the Firestore rules from SETUP.md into Firebase, then try again.';
+      state.formErr = 'The request could not be saved. If you own this site, paste the Firestore rules from firestore.rules into Firebase, then try again.';
     } else {
       state.formErr = authErrorMessage(err);
     }
@@ -8688,7 +8682,7 @@ async function deleteAdminJob(id) {
     state.bannerTone = 'info';
   } catch (err) {
     state.banner = err.code === 'permission-denied'
-      ? 'Could not delete this job. Paste the updated Firestore rules from SETUP.md into Firebase, then try again.'
+      ? 'Could not delete this job. Paste the updated Firestore rules from firestore.rules into Firebase, then try again.'
       : authErrorMessage(err);
     state.bannerTone = 'warn';
     render();
@@ -9032,7 +9026,7 @@ async function saveHours() {
   } catch (err) {
     state.hoursTone = 'warn';
     state.hoursMsg = (err && err.code === 'permission-denied')
-      ? 'Could not save hours. Paste the updated Firestore rules from SETUP.md into Firebase, then try again.'
+      ? 'Could not save hours. Paste the updated Firestore rules from firestore.rules into Firebase, then try again.'
       : (err.message || 'Could not save hours.');
   }
   state.hoursSaving = false;
@@ -9103,7 +9097,7 @@ function renderFooter() {
   const tel = esc(LAWN_QUOTE_SETTINGS.contactPhoneHref);
   const disp = esc(LAWN_QUOTE_SETTINGS.contactPhoneDisplay);
   return `<footer class="mt-auto border-t border-forest/10 bg-paper/70">
-    <div class="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-4">
+    <div class="max-w-6xl mx-auto px-4 sm:px-6 pt-6 pb-24 space-y-4">
       <div class="rounded-2xl bg-mist/70 border border-forest/10 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <p class="text-sm font-semibold text-forest">Rather not use the form? Reach us directly.</p>
@@ -9116,8 +9110,9 @@ function renderFooter() {
       </div>
       <div class="text-xs text-forest/60 flex flex-col sm:flex-row gap-2 sm:items-center sm:justify-between">
         <p>${esc(CONFIG.brandName)} · Pay in person with cash or Venmo. This site never takes a card.</p>
-        <p>Helpers work in ${esc(CONFIG.serviceArea.label)}.</p>
+        <p>Helpers work in ${esc(CONFIG.serviceArea.label)}. <a class="underline" href="privacy.html">What this site saves</a></p>
       </div>
+      <p class="text-[11px] leading-relaxed text-forest/55">Map photos: <a class="underline" href="https://www.esri.com/" target="_blank" rel="noopener">Esri</a>, Maxar, Earthstar Geographics and the GIS User Community. Streets and labels: <a class="underline" href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a>, <a class="underline" href="https://openmaptiles.org/" target="_blank" rel="noopener">&copy; OpenMapTiles</a>, <a class="underline" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">&copy; OpenStreetMap contributors</a>. Lot lines: City of Kansas City, Clay &amp; Platte County GIS. Snow forecast: <a class="underline" href="https://open-meteo.com/" target="_blank" rel="noopener">Weather data by Open-Meteo.com</a>.</p>
     </div>
   </footer>`;
 }
@@ -10607,7 +10602,7 @@ function plPaintForecast() {
   const dn = (s) => new Date(s + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
   el.innerHTML = `<p class="text-sm ${snowy.length ? 'font-semibold' : 'text-forest/80'}">${snowy.length ? 'Snow in the forecast: ' + snowy.map(d => dn(d.date) + ' (' + d.snow.toFixed(1) + ' in)').join(', ') : 'No snow in the 7-day forecast for Briarcliff.'}</p>
     <div class="mt-2 flex flex-wrap gap-1.5">${f.map(d => `<span class="text-[11px] px-2 py-1 rounded-full ${d.snow >= PLAN_CFG.snowDayInches ? 'bg-forest text-cream' : 'bg-sand'}">${esc(dn(d.date))} · ${d.snow.toFixed(1)} in</span>`).join('')}</div>
-    <p class="text-xs text-forest/60 mt-2">Forecast from Open-Meteo. It can change, so we also check the morning of.</p>`;
+    <p class="text-xs text-forest/60 mt-2">Forecast from <a class="underline" href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a>. It can change, so we also check the morning of.</p>`;
 }
 function plOptionsCalc() {
   const p = plState(); const ed = PL.ed;
@@ -11023,7 +11018,7 @@ function renderWelcome() {
 function photoEl(w, sizeClass) {
   const fallback = `<span class="${sizeClass} shrink-0 rounded-2xl bg-forest text-cream grid place-items-center font-display text-lg">${esc(initials(w.name))}</span>`;
   if (!w.photo) return fallback;
-  return `<img src="${esc(w.photo)}" alt="" class="${sizeClass} shrink-0 rounded-2xl object-cover bg-forest" onerror="this.style.display='none'; this.nextElementSibling && this.nextElementSibling.classList.remove('hidden')"/>
+  return `<img src="${esc(w.photo)}" alt="${esc(w.name)}" width="64" height="64" loading="lazy" decoding="async" class="${sizeClass} shrink-0 rounded-2xl object-cover bg-forest" onerror="this.style.display='none'; this.nextElementSibling && this.nextElementSibling.classList.remove('hidden')"/>
     <span class="hidden ${sizeClass} shrink-0 rounded-2xl bg-forest text-cream grid place-items-center font-display text-lg">${esc(initials(w.name))}</span>`;
 }
 

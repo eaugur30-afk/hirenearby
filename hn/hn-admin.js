@@ -115,7 +115,7 @@
   function flash(msg) { ST.flash = msg; refresh(); clearTimeout(ST.flashT); ST.flashT = setTimeout(function () { ST.flash = ''; refresh(); }, 2600); }
   function errText(e) {
     var c = e && e.code ? String(e.code) : '';
-    if (c.indexOf('permission-denied') >= 0) return 'Not allowed. Make sure you are signed in as the boss, and that the new Firestore rules (firestore-rules-additions.txt) are published.';
+    if (c.indexOf('permission-denied') >= 0) return 'Not allowed. Make sure you are signed in as the boss, and that the Firestore rules (firestore.rules) are published.';
     if (!fdb()) return 'The database is not connected on this page.';
     return 'Could not load this list' + (c ? ' (' + c + ')' : '') + '. Check your connection and tap Reload.';
   }

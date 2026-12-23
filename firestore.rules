@@ -1,3 +1,6 @@
+// HireNearby Firestore rules. This file is a copy of what is published in Firebase (last published December 21, 2026).
+// To change the rules: edit here, then in Firebase open Firestore Database > Rules, paste all of this, and press Publish.
+// Keep the boss email(s) below the same as CONFIG.adminEmails in index.html (lowercase).
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -48,6 +51,8 @@ service cloud.firestore {
       allow read: if isAdmin()
         || (signedIn() && resource.data.customerId == request.auth.uid);
 
+      // Regular customers cannot mark a request as a test or as excluded.
+      // The boss can create test requests (from Customer view) with test == true.
       allow create: if signedIn()
         && request.resource.data.customerId == request.auth.uid
         && request.resource.data.customerEmail == request.auth.token.email
@@ -77,8 +82,15 @@ service cloud.firestore {
         && request.resource.data.workerIds.hasAll([request.resource.data.workerId])
         && request.resource.data.helperCount is number
         && request.resource.data.helperCount >= 1
-        && request.resource.data.helperCount <= 12;
+        && request.resource.data.helperCount <= 12
+        && (
+          isAdmin()
+            ? request.resource.data.test == true
+            : (!('test' in request.resource.data) || request.resource.data.test == false)
+        )
+        && (!('excluded' in request.resource.data) || request.resource.data.excluded == false);
 
+      // The boss can change any field, including status (forward or back), excluded, and test.
       allow update: if isAdmin()
         || (
           signedIn()
@@ -92,21 +104,42 @@ service cloud.firestore {
     }
 
     // Public busy times: worker and start/end only. No names, addresses, or pay.
-    // Create must be in the same write as the matching new request (see SETUP.md).
+    // Create must be in the same write as the matching new request (see submitRequest in index.html),
+    // or the boss can recreate a slot when putting a job back to New or Accepted.
     // Document id should be workerId + '_' + startMs so two people cannot book the same start.
+    // Snow Plan and Summer Lawn Plan members (t308u). Paste into Firebase with the other rules.
+    match /hire_plans/{id} {
+      allow read: if isAdmin()
+        || (signedIn() && resource.data.customerId == request.auth.uid);
+      allow create: if signedIn()
+        && request.resource.data.customerId == request.auth.uid
+        && request.resource.data.status == 'active'
+        && request.resource.data.plan in ['snow', 'lawn'];
+      allow update: if isAdmin()
+        || (signedIn()
+            && resource.data.customerId == request.auth.uid
+            && request.resource.data.status == 'canceled'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']));
+      allow delete: if isAdmin();
+    }
+
     match /hire_busy_slots/{id} {
       function slotPath(rid) {
         return /databases/$(database)/documents/hire_requests/$(rid);
       }
 
-      function slotFieldsOk(d) {
+      function slotCoreOk(d) {
         return d.keys().hasOnly(['workerId', 'startMs', 'endMs', 'requestId', 'customerId'])
           && d.workerId is string && d.workerId.size() > 0 && d.workerId.size() < 40
           && d.startMs is number
           && d.endMs is number
           && d.endMs > d.startMs
           && d.requestId is string && d.requestId.size() > 0 && d.requestId.size() < 80
-          && d.customerId == request.auth.uid;
+          && d.customerId is string && d.customerId.size() > 0;
+      }
+
+      function slotFieldsOk(d) {
+        return slotCoreOk(d) && d.customerId == request.auth.uid;
       }
 
       function matchesOwnNewRequest(d) {
@@ -124,11 +157,35 @@ service cloud.firestore {
           && getAfter(slotPath(d.requestId)).data.status == 'new';
       }
 
+      function requestMatchesSlot(d) {
+        return existsAfter(slotPath(d.requestId))
+          && getAfter(slotPath(d.requestId)).data.customerId == d.customerId
+          && (
+            getAfter(slotPath(d.requestId)).data.workerId == d.workerId
+            || (
+              getAfter(slotPath(d.requestId)).data.workerIds is list
+              && getAfter(slotPath(d.requestId)).data.workerIds.hasAny([d.workerId])
+            )
+          )
+          && getAfter(slotPath(d.requestId)).data.startMs == d.startMs
+          && getAfter(slotPath(d.requestId)).data.endMs == d.endMs;
+      }
+
+      function requestCanHoldSlot(d) {
+        return getAfter(slotPath(d.requestId)).data.status in ['new', 'accepted']
+          && (!('excluded' in getAfter(slotPath(d.requestId)).data)
+              || getAfter(slotPath(d.requestId)).data.excluded != true);
+      }
+
       allow read: if true;
 
-      allow create: if signedIn()
-        && slotFieldsOk(request.resource.data)
-        && matchesOwnNewRequest(request.resource.data);
+      allow create: if (signedIn()
+          && slotFieldsOk(request.resource.data)
+          && matchesOwnNewRequest(request.resource.data))
+        || (isAdmin()
+          && slotCoreOk(request.resource.data)
+          && requestMatchesSlot(request.resource.data)
+          && requestCanHoldSlot(request.resource.data));
 
       allow update: if false;
 
@@ -146,5 +203,83 @@ service cloud.firestore {
       allow read: if true;
       allow create, update, delete: if isAdmin() && id == 'availability';
     }
+
+    function hnIsAdmin() {
+      return request.auth != null
+        && request.auth.token.email in ['eaugur30@ncblazers.org'];
+    }
+
+    function hnOnlyTouches(allowedKeys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(allowedKeys);
+    }
+
+    // one record in hire_house_log (document id is made by the page)
+    function hnLogOk(logId, d) {
+      return d.keys().hasOnly(['type', 'kind', 'homeN', 'parcelId', 'address', 'note', 'sid', 'status', 'dv', 'ts'])
+        && d.keys().hasAll(['type', 'kind', 'homeN', 'parcelId', 'address', 'note', 'sid', 'status', 'dv', 'ts'])
+        && ((d.type in ['select', 'want'] && d.kind in ['tap', 'search', 'helper'])
+          || (d.type == 'flag' && d.kind in ['lawn', 'driveway', 'walks', 'wrong_house', 'photo', 'other'])
+          || (d.type == 'question' && d.kind in ['unknown1', 'unknown2', 'unknown3', 'unknown4', 'unknown5']))
+        && d.homeN is int && d.homeN >= 0 && d.homeN <= 100000
+        && d.parcelId is string && d.parcelId.matches('^[A-Za-z0-9_-]{0,20}$')
+        && d.address is string && d.address.size() <= 120
+        && d.note is string && d.note.size() <= 300
+        && d.sid is string && d.sid.matches('^[a-z0-9]{8,32}$')
+        && d.status == 'new'
+        && d.dv is string && d.dv.size() <= 24
+        && d.ts == request.time
+        && logId == d.type + '_' + d.sid + '_' + (d.parcelId == '' ? 'none' : d.parcelId) + '_' + d.kind;
+    }
+
+    // one record in hire_lawn_signups
+    function hnSignupOk(d) {
+      return d.keys().hasOnly(['name', 'phone', 'email', 'notes', 'address', 'parcelId', 'homeN', 'grass', 'drive', 'path', 'plan', 'visits', 'per', 'billing', 'perVisit', 'weekly', 'monthly', 'minutes', 'status', 'source', 'dv', 'sid', 'ts'])
+        && d.keys().hasAll(['name', 'phone', 'email', 'notes', 'address', 'parcelId', 'homeN', 'grass', 'drive', 'path', 'plan', 'visits', 'per', 'billing', 'perVisit', 'weekly', 'monthly', 'minutes', 'status', 'source', 'dv', 'sid', 'ts'])
+        && d.name is string && d.name.size() >= 2 && d.name.size() <= 80
+        && d.phone is string && d.phone.size() <= 30 && d.phone.matches('^[0-9 ()+.-]*$')
+        && d.email is string && d.email.size() <= 120 && (d.email == '' || d.email.matches('^[^@ ]+@[^@ ]+[.][^@ ]+$'))
+        && (d.phone.size() >= 10 || d.email != '')
+        && d.notes is string && d.notes.size() <= 400
+        && d.address is string && d.address.size() >= 1 && d.address.size() <= 120
+        && d.parcelId is string && d.parcelId.matches('^[A-Za-z0-9_-]{1,20}$')
+        && d.homeN is int && d.homeN >= 0 && d.homeN <= 100000
+        && d.grass is int && d.grass >= 0 && d.grass <= 500000
+        && d.drive is int && d.drive >= 0 && d.drive <= 500000
+        && d.path is int && d.path >= 0 && d.path <= 500000
+        && d.plan in ['basic', 'premium']
+        && d.visits is int && d.visits >= 1 && d.visits <= 9999
+        && d.per in ['week', 'month']
+        && d.billing in ['weekly', 'monthly']
+        && d.perVisit is int && d.perVisit >= 0 && d.perVisit <= 5000
+        && d.weekly is int && d.weekly >= 0 && d.weekly <= 100000000
+        && d.monthly is int && d.monthly >= 0 && d.monthly <= 100000000
+        && d.minutes is int && d.minutes >= 0 && d.minutes <= 5000
+        && d.status == 'new'
+        && d.source == 'lawn-page'
+        && d.dv is string && d.dv.size() <= 24
+        && d.sid is string && d.sid.matches('^[a-z0-9]{8,32}$')
+        && d.ts == request.time;
+    }
+
+    match /hire_house_log/{logId} {
+      allow create: if hnLogOk(logId, request.resource.data);
+      allow read, delete: if hnIsAdmin();
+      allow update: if hnIsAdmin()
+        && hnOnlyTouches(['status', 'adminNote', 'updatedAt'])
+        && request.resource.data.status in ['new', 'checking', 'fixed', 'wont_fix']
+        && request.resource.data.adminNote is string && request.resource.data.adminNote.size() <= 300
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    match /hire_lawn_signups/{signupId} {
+      allow create: if hnSignupOk(request.resource.data);
+      allow read, delete: if hnIsAdmin();
+      allow update: if hnIsAdmin()
+        && hnOnlyTouches(['status', 'adminNote', 'updatedAt'])
+        && request.resource.data.status in ['new', 'contacted', 'active', 'declined']
+        && request.resource.data.adminNote is string && request.resource.data.adminNote.size() <= 300
+        && request.resource.data.updatedAt == request.time;
+    }
+
   }
 }
