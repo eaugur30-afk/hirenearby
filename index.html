@@ -338,6 +338,7 @@
   <script src="https://www.gstatic.com/firebasejs/11.0.2/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore-compat.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js"></script>
+  <script src="hn/hn-pay.js"></script>
   <script>
 /* ============================================================
    LAWN QUOTE & SUMMER LAWN PLAN SETTINGS — EDIT NUMBERS HERE
@@ -5863,6 +5864,8 @@ let unsubAdmin = null;
 let unsubAvail = null;
 let unsubCustomers = null;
 let unsubPlans = null;
+let unsubStaff = null;
+let unsubStaffList = null;
 let unsubBusy = null;
 let customerMap = null;
 let adminMap = null;
@@ -5937,7 +5940,24 @@ const state = {
   activityStep: 0,
   activityLastSlot: '',
   activityFlushTimer: null,
-  activityBound: false
+  activityBound: false,
+  staff: null,
+  staffRequests: [],
+  staffLoaded: false,
+  staffErr: '',
+  staffList: [],
+  staffListErr: '',
+  staffPreviewId: '',
+  teamEmail: '',
+  teamWorker: '',
+  staffMsg: '',
+  staffMsgTone: '',
+  staffSaving: false,
+  confirmStaffRemove: '',
+  payPlans: {},
+  payEdit: null,
+  payMsg: '',
+  payMsgTone: ''
 };
 
 function emptyDraft() {
@@ -6001,14 +6021,16 @@ function isBoss() {
 }
 function loadBossMode() {
   try {
-    return sessionStorage.getItem('hirenearby-boss-mode') === 'customer' ? 'customer' : 'boss';
+    const m = sessionStorage.getItem('hirenearby-boss-mode');
+    return m === 'customer' ? 'customer' : (m === 'employee' ? 'employee' : 'boss');
   } catch (e) { return 'boss'; }
 }
 function saveBossMode(mode) {
   try { sessionStorage.setItem('hirenearby-boss-mode', mode); } catch (e) {}
 }
 function currentBossMode() {
-  return isBoss() && state.bossMode === 'customer' ? 'customer' : 'boss';
+  if (!isBoss()) return 'boss';
+  return state.bossMode === 'customer' ? 'customer' : (state.bossMode === 'employee' ? 'employee' : 'boss');
 }
 function bossInCustomerView() {
   return isBoss() && currentBossMode() === 'customer';
@@ -6039,15 +6061,17 @@ function statusBadges(r) {
   </span>`;
 }
 function setBossMode(mode) {
-  const next = mode === 'customer' ? 'customer' : 'boss';
+  const next = mode === 'customer' ? 'customer' : (mode === 'employee' ? 'employee' : 'boss');
   state.bossMode = next;
   saveBossMode(next);
   state.confirmDeleteId = '';
   if (!isBoss()) { render(); return; }
   if (next === 'customer') {
-    if (state.view === 'admin') state.view = 'mine';
+    if (state.view === 'admin' || state.view === 'staff') state.view = 'mine';
     if (db && state.user && !unsubMine && !state.previewLock) listenMine();
-  } else if (state.view === 'request' || state.view === 'mine' || state.view === 'confirmation' || state.view === 'welcome') {
+  } else if (next === 'employee') {
+    state.view = 'staff';
+  } else if (state.view === 'request' || state.view === 'mine' || state.view === 'confirmation' || state.view === 'welcome' || state.view === 'staff') {
     state.view = 'admin';
   }
   render();
@@ -6847,16 +6871,27 @@ function attachAuth() {
     if (state.previewLock) return;
     state.user = user || null;
     stopListeners();
+    state.staff = null;
+    state.staffRequests = [];
+    state.staffLoaded = false;
+    state.staffErr = '';
+    state.staffList = [];
+    state.staffListErr = '';
+    state.payPlans = {};
+    state.payEdit = null;
+    state.payMsg = '';
     if (!user) {
       state.profile = null;
       state.myRequests = [];
       state.allRequests = [];
-      if (state.view === 'admin' || state.view === 'mine' || state.view === 'confirmation') state.view = 'welcome';
+      if (state.view === 'admin' || state.view === 'mine' || state.view === 'confirmation' || state.view === 'staff') state.view = 'welcome';
       state.ready = true;
       render();
       return;
     }
     state.draft.email = state.draft.email || user.email || '';
+    // Ask "is this a helper?" at the same time as the profile loads, so a helper never sees the customer page first.
+    const staffAsk = isBoss() ? null : fetchStaffRecord(user);
     try {
       state.profile = await ensureProfile(user);
     } catch (err) {
@@ -6868,15 +6903,17 @@ function attachAuth() {
       }
     }
     if (isBoss()) {
+      state.payPlans = typeof HNPay !== 'undefined' ? HNPay.fromMap(state.profile && state.profile.staffPay) : {};
       state.bossMode = loadBossMode();
       if (state.view === 'welcome' || state.view === 'auth') {
-        state.view = bossInCustomerView() ? 'mine' : 'admin';
+        state.view = bossInCustomerView() ? 'mine' : (currentBossMode() === 'employee' ? 'staff' : 'admin');
       }
       listenAdmin();
       listenMine();
     } else {
       listenMine();
-      if (state.view === 'admin') state.view = 'mine';
+      if (state.view === 'admin' || state.view === 'staff') state.view = 'mine';
+      applyStaff(user, await staffAsk);
     }
     if (specialPref() === 'yes') maybeApplySpecialToNewRequest();
     else maybeAskSpecial();
@@ -6913,6 +6950,8 @@ function stopListeners() {
   if (unsubAdmin) { unsubAdmin(); unsubAdmin = null; }
   if (unsubCustomers) { unsubCustomers(); unsubCustomers = null; }
   if (unsubPlans) { unsubPlans(); unsubPlans = null; }
+  if (unsubStaff) { unsubStaff(); unsubStaff = null; }
+  if (unsubStaffList) { unsubStaffList(); unsubStaffList = null; }
 }
 
 function stopPublicListeners() {
@@ -6984,6 +7023,7 @@ function listenAdmin() {
     });
   listenCustomers();
   listenPlans();
+  listenStaffList();
 }
 function listenPlans() {
   if (!db || !isBoss() || unsubPlans) return;
@@ -8009,7 +8049,7 @@ function renderStep4() {
 
 function adminTabs() {
   const tab = state.adminTab || 'overview';
-  const items = [['overview','Overview'],['upcoming','Upcoming jobs'],['hours','Work hours'],['daysoff','Days off'],['customers','Customers'],['housechecks','House checks'],['lawnplans','Lawn plans']];
+  const items = [['overview','Overview'],['upcoming','Upcoming jobs'],['hours','Work hours'],['daysoff','Days off'],['customers','Customers'],['team','Team'],['housechecks','House checks'],['lawnplans','Lawn plans']];
   return `<div class="flex flex-wrap gap-2 mb-6">
     ${items.map(([id, label]) => `<button type="button" class="px-4 py-2 rounded-full text-sm font-semibold ${tab===id?'bg-forest text-cream':'bg-paper border border-forest/10 hover:bg-sand/60'}" data-action="admin-tab" data-tab="${id}">${label}</button>`).join('')}
   </div>`;
@@ -9039,21 +9079,23 @@ function renderHeader() {
   const boss = isBoss();
   const customerView = bossInCustomerView();
   const mode = currentBossMode();
+  const staffUser = signed && !boss && !!state.staff;
   return `
     <header class="sticky top-0 z-[500] backdrop-blur bg-cream/90 border-b border-forest/10">
       <div class="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center gap-3">
-        <button type="button" class="flex items-center gap-2 shrink-0" data-action="nav" data-view="welcome" aria-label="${brand} home">
+        <button type="button" class="flex items-center gap-2 shrink-0" data-action="nav" data-view="${staffUser ? 'staff' : 'welcome'}" aria-label="${brand} home">
           ${logoMark()}
           <span class="font-display font-semibold text-[1.05rem] sm:text-lg tracking-tight">${brand}</span>
         </button>
         <nav class="ml-auto flex items-center gap-0.5 sm:gap-2 text-xs sm:text-sm flex-nowrap">
-          ${navBtn('plans', 'Plans')}
+          ${staffUser ? '' : navBtn('plans', 'Plans', null, signed && (!boss || customerView) ? 'max-[399px]:hidden' : '')}
           ${boss && !customerView ? navBtn('admin', 'Dashboard') : ''}
-          ${signed && (!boss || customerView) ? navBtn('request', 'New', 'New request') : ''}
-          ${signed && (!boss || customerView) ? navBtn('mine', 'Requests', 'My requests') : ''}
+          ${staffUser ? navBtn('staff', 'Jobs', 'My jobs') : ''}
+          ${!staffUser && signed && (!boss || customerView) ? navBtn('request', 'New', 'New request') : ''}
+          ${!staffUser && signed && (!boss || customerView) ? navBtn('mine', 'Requests', 'My requests') : ''}
           ${!signed ? `<button type="button" class="hidden sm:inline-flex px-3 py-1.5 rounded-full hover:bg-forest/5" data-action="nav" data-view="request">Get help</button>` : ''}
           ${signed ? `<span class="hidden md:inline text-forest/70 max-w-[14rem] truncate">${esc((state.profile && state.profile.name) || state.user.email)}</span>
-            <button type="button" class="px-2.5 sm:px-3 py-1.5 rounded-full hover:bg-forest/5" data-action="signout">Sign out</button>`
+            <button type="button" class="whitespace-nowrap px-2 sm:px-3 py-1.5 rounded-full hover:bg-forest/5" data-action="signout">Sign out</button>`
             : `<button type="button" class="px-3.5 py-1.5 rounded-full bg-forest text-cream hover:bg-teal" data-action="nav" data-view="auth">Sign in</button>`}
         </nav>
       </div>
@@ -9068,21 +9110,22 @@ function renderHeader() {
       </div>
       ${boss ? `<div class="border-t border-cream/15 bg-forest text-cream">
         <div class="max-w-6xl mx-auto px-4 sm:px-6 py-2 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4">
-          <p class="text-sm font-medium">${customerView
-            ? 'Customer view — bookings you make here are marked TEST, never count in revenue, and by default do not hold times for real customers.'
-            : 'You’re signed in as the boss. Switch to Customer view to book a test job the way a customer would.'}</p>
-          <div class="sm:ml-auto flex rounded-full bg-ink/30 p-0.5 shrink-0" role="group" aria-label="Switch between Boss view and Customer view">
-            <button type="button" class="px-3.5 py-1.5 rounded-full text-sm font-semibold ${mode==='boss'?'bg-cream text-forest':'text-cream/90 hover:bg-cream/10'}" data-action="boss-mode" data-mode="boss">Boss view</button>
-            <button type="button" class="px-3.5 py-1.5 rounded-full text-sm font-semibold ${mode==='customer'?'bg-cream text-forest':'text-cream/90 hover:bg-cream/10'}" data-action="boss-mode" data-mode="customer">Customer view</button>
+          <p class="text-sm font-medium" data-boss-note>${customerView
+            ? '<span class="sm:hidden">Customer view: bookings are marked TEST.</span><span class="hidden sm:inline">Customer view — bookings you make here are marked TEST, never count in revenue, and by default do not hold times for real customers.</span>'
+            : (mode === 'employee'
+              ? '<span class="sm:hidden">Employee view: what a helper sees.</span><span class="hidden sm:inline">Employee view — this is the “My jobs” page your helpers see. It only shows their own jobs and can’t change anything.</span>'
+              : '<span class="sm:hidden">Boss view: you’re signed in as the boss.</span><span class="hidden sm:inline">You’re signed in as the boss. Switch to Customer view to book a test job the way a customer would, or to Employee view to see what a helper sees.</span>')}</p>
+          <div class="sm:ml-auto flex w-full sm:w-auto rounded-full bg-ink/30 p-0.5 shrink-0" role="group" aria-label="Switch between Boss view, Customer view and Employee view">
+            ${[['boss', 'Boss view'], ['customer', 'Customer view'], ['employee', 'Employee view']].map(([m, label]) => `<button type="button" class="grow whitespace-nowrap text-center px-2 min-[375px]:px-3 sm:px-3.5 py-1.5 rounded-full text-[13px] min-[375px]:text-sm font-semibold ${mode === m ? 'bg-cream text-forest' : 'text-cream/90 hover:bg-cream/10'}" data-action="boss-mode" data-mode="${m}" aria-pressed="${mode === m ? 'true' : 'false'}">${label}</button>`).join('\n            ')}
           </div>
         </div>
       </div>` : ''}
     </header>`;
 }
-function navBtn(view, shortLabel, longLabel) {
+function navBtn(view, shortLabel, longLabel, extra) {
   const on = state.view === view;
   const long = longLabel || shortLabel;
-  return `<button type="button" class="px-2.5 sm:px-3 py-1.5 rounded-full ${on ? 'bg-forest text-cream' : 'hover:bg-forest/5'}" data-action="nav" data-view="${view}"><span class="sm:hidden">${esc(shortLabel)}</span><span class="hidden sm:inline">${esc(long)}</span></button>`;
+  return `<button type="button" class="whitespace-nowrap px-2 sm:px-3 py-1.5 rounded-full ${on ? 'bg-forest text-cream' : 'hover:bg-forest/5'}${extra ? ' ' + extra : ''}" data-action="nav" data-view="${view}"><span class="sm:hidden">${esc(shortLabel)}</span><span class="hidden sm:inline">${esc(long)}</span></button>`;
 }
 function renderBanner() {
   const warn = state.bannerTone === 'warn';
@@ -9126,12 +9169,15 @@ function renderMain() {
       </div>
     </div>`;
   }
+  // A helper's account only ever shows the helper page: there is no switch and no other page to go to.
+  if (state.user && !isBoss() && state.staff) return renderStaff();
   if (state.view === 'auth') return renderAuth();
   if (state.view === 'plans') return renderPlans();
   if (state.view === 'request') return renderRequest();
   if (state.view === 'mine') return renderMine();
   if (state.view === 'confirmation') return renderConfirmation();
   if (state.view === 'admin') return isBoss() ? renderAdmin() : renderWelcome();
+  if (state.view === 'staff') return (isBoss() || state.staff) ? renderStaff() : renderWelcome();
   return renderWelcome();
 }
 
@@ -12329,6 +12375,7 @@ function renderAdmin() {
   if (state.adminTab === 'hours') return renderHoursEditor();
   if (state.adminTab === 'daysoff') return renderDaysOffEditor();
   if (state.adminTab === 'customers') return renderCustomers();
+  if (state.adminTab === 'team') return renderTeam();
   if (state.adminTab === 'housechecks' || state.adminTab === 'lawnplans') return window.HNAdmin ? HNAdmin.render(state.adminTab) : '<p class="p-6">House checks are not installed.</p>';
   const range = state.chartRange || 'week';
   const counted = countedRequests(range);
@@ -12758,6 +12805,474 @@ function renderAdminDetail(req) {
   </div>`;
 }
 
+// ===== Helpers (employees): the "My jobs" page, the Team tab, and the boss's Employee view =====
+// A helper signs in like any customer. If the boss added that account in the Team tab (a record in
+// hire_staff, saved under the account's id), the site shows a "My jobs" page with only the jobs where that
+// helper is one of the helpers. The page is read-only. The boss sees the same page for any helper with the
+// Employee view switch. Who can read what is decided by firestore.rules, not by this page.
+const STAFF_PREVIEW_DEFAULT = 'gabriel';
+
+function staffListRows() { return Array.isArray(state.staffList) ? state.staffList : []; }
+function staffLinkedTo(workerId) { return staffListRows().some(s => s.workerId === workerId); }
+function staffViewWorkerId() {
+  if (isBoss()) {
+    // Only the page tests can pick someone else (staffPreviewId). On the real site the boss always sees Gabriel's page.
+    if (state.staffPreviewId && workerById(state.staffPreviewId)) return state.staffPreviewId;
+    if (workerById(STAFF_PREVIEW_DEFAULT)) return STAFF_PREVIEW_DEFAULT;
+    const linked = staffListRows().find(s => workerById(s.workerId));
+    if (linked) return linked.workerId;
+    return CONFIG.workers.length ? CONFIG.workers[0].id : '';
+  }
+  return state.staff ? state.staff.workerId : '';
+}
+// The same jobs the helper's own sign-in can read: requests whose workerIds list includes them.
+function staffViewRows() {
+  const id = staffViewWorkerId();
+  const rows = isBoss() ? (state.allRequests || []) : (state.staffRequests || []);
+  return rows.filter(r => !isExcludedReq(r) && !isTestReq(r) && Array.isArray(r.workerIds) && r.workerIds.indexOf(id) >= 0);
+}
+function staffUpcomingRows(rows) {
+  const now = Date.now() - 15 * 60 * 1000;
+  return rows.filter(r => (r.status === 'new' || r.status === 'accepted') && requestEndMs(r) >= now)
+    .sort((a, b) => requestStartMs(a) - requestStartMs(b));
+}
+function staffDoneRows(rows) {
+  return rows.filter(r => r.status === 'done' || r.status === 'paid')
+    .sort((a, b) => requestStartMs(b) - requestStartMs(a));
+}
+// ---- pay plans: what a helper earns per hour (the maths lives in hn/hn-pay.js) ----
+// The boss keeps the master copy in his own profile (hire_users, field staffPay) and a copy goes into the helper's
+// record (hire_staff) so the helper can see it. Nobody else can read either place.
+const PAY_SKIP = ['ezra'];   // the boss does not get a pay plan
+function ymdOfMs(ms) { const t = tzParts(ms); return t.year + '-' + String(t.month).padStart(2, '0') + '-' + String(t.day).padStart(2, '0'); }
+function todayYmd() { return ymdOfMs(Date.now()); }
+function staffViewPlan() {
+  if (typeof HNPay === 'undefined') return null;
+  if (isBoss()) return (state.payPlans || {})[staffViewWorkerId()] || null;
+  return (state.staff && state.staff.pay) || null;
+}
+function staffStats(rows, plan) {
+  const now = Date.now();
+  const weekAgo = now - 7 * 86400000;
+  const up = staffUpcomingRows(rows);
+  const week = rows.filter(r => countsInCharts(r) && requestStartMs(r) >= weekAgo && requestStartMs(r) <= now + 12 * 3600000);
+  const est = typeof HNPay !== 'undefined' ? HNPay.estimate(plan, week, ymdOfMs) : { hours: 0, pay: 0 };
+  return { up, weekCount: week.length, weekHours: est.hours, weekPay: est.pay };
+}
+function payCardHtml(plan, forBoss, first) {
+  if (!plan || typeof HNPay === 'undefined') return '';
+  const st = HNPay.status(plan, todayYmd());
+  const steps = HNPay.steps(plan, { limit: 6 });
+  const head = st.started
+    ? `<p class="font-display text-3xl sm:text-4xl mt-1 tabular-nums" data-pay-now>${esc(HNPay.money(st.rate))} <span class="text-base font-sans font-normal text-forest/70">an hour</span></p>`
+    : `<p class="font-display text-2xl sm:text-3xl mt-1" data-pay-now>Starts ${esc(HNPay.fmtDate(plan.start))} at ${esc(HNPay.rateText(plan.base))}</p>`;
+  const nextLine = st.started
+    ? (st.next ? `Goes up to <strong>${esc(HNPay.rateText(st.next.rate))}</strong> on ${esc(HNPay.fmtDate(st.next.from))}.`
+      : (st.atTop ? 'That is the top rate.' : ''))
+    : '';
+  const rule = plan.raise > 0
+    ? `Raises: ${esc(HNPay.money(plan.raise))} an hour every ${plan.every} ${plan.every === 1 ? 'month' : 'months'}${plan.max != null ? ', up to ' + esc(HNPay.rateText(plan.max)) : ', with no top rate set'}.`
+    : 'No raises are set.';
+  const rows = steps.map(x => {
+    const cur = st.started && x.from === st.since;
+    return `<li class="py-2 flex flex-wrap items-baseline justify-between gap-x-3 ${cur ? 'font-semibold' : 'text-forest/80'}" data-pay-step="${esc(x.from)}"><span>${esc(HNPay.fmtDate(x.from))}${cur ? ' · now' : ''}</span><span class="tabular-nums">${esc(HNPay.rateText(x.rate))}${x.top ? ' · top rate' : ''}</span></li>`;
+  }).join('');
+  return `<section class="mb-8" data-pay-card>
+    <div class="bg-paper rounded-3xl shadow-card p-5 sm:p-6">
+      <p class="text-xs uppercase tracking-[0.14em] text-forest/55 font-semibold">${forBoss ? esc(first) + '’s pay' : 'Your pay'}</p>
+      ${head}
+      ${nextLine ? `<p class="text-sm text-forest/80 mt-1">${nextLine}</p>` : ''}
+      <ul class="mt-4 divide-y divide-forest/10 text-sm">${rows}</ul>
+      <p class="text-sm text-forest/70 mt-3">${rule}</p>
+      <p class="text-xs text-forest/60 mt-2">${forBoss ? 'You can change this plan in the Team tab.' : 'Ezra can change this plan.'} Pay estimates on this page use the booked visit time times the hourly pay for that day. They are estimates, and Ezra pays for the time actually worked.</p>
+    </div>
+  </section>`;
+}
+function staffTel(p) { return String(p || '').replace(/[^0-9+]/g, ''); }
+function staffMapLink(loc) {
+  loc = loc || {};
+  const addr = text(loc.address);
+  const hasPt = Number.isFinite(loc.lat) && Number.isFinite(loc.lng);
+  if (!addr && !hasPt) return '';
+  const coordsOnly = /^-?\d+\.\d+, /.test(addr);
+  const url = googlePlaceUrl(addr && !coordsOnly ? addr : '', loc.lat, loc.lng);
+  return `<br><a class="underline" href="${esc(url)}" target="_blank" rel="noopener">Open in Google Maps</a>`;
+}
+function upperFirst(t) { t = String(t == null ? '' : t); return t ? t.charAt(0).toUpperCase() + t.slice(1) : t; }
+function staffJobCard(r, myId, plan) {
+  const loc = r.location || {};
+  const jobs = (r.jobTypeLabels || []).join(', ') || 'Job';
+  const others = requestWorkerIds(r).filter(id => id !== myId).map(id => (workerById(id) || {}).name || id);
+  const phone = text(r.customerPhone);
+  const note = text(r.helperNote);
+  let mine = '';
+  if (typeof HNPay !== 'undefined') {
+    const hrs = HNPay.jobHours(r);
+    const rate = plan && r.startMs ? HNPay.rateOn(plan, ymdOfMs(r.startMs)) : null;
+    if (hrs) mine = `${esc(upperFirst(formatDuration(hrs)))}${rate != null ? ` · about ${esc(money(Math.round(hrs * rate * 100) / 100))} at ${esc(HNPay.rateText(rate))}` : ''}`;
+  }
+  return `<article class="bg-paper rounded-2xl shadow-card p-4 sm:p-5" data-staff-job="${esc(r.id)}">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <p class="font-display text-lg">${esc(fmtWhenReq(r))}</p>
+      ${statusBadges(r)}
+    </div>
+    <p class="mt-1 font-semibold">${esc(jobs)}</p>
+    ${text(r.jobNote) ? `<p class="text-sm text-forest/70 mt-0.5">${esc(text(r.jobNote))}</p>` : ''}
+    <dl class="mt-3 grid gap-3 sm:grid-cols-2 text-sm">
+      <div><dt class="text-forest/55">Customer</dt><dd class="mt-0.5">${esc(r.customerName || 'Customer')}${phone ? `<br><a class="underline" href="tel:${esc(staffTel(phone))}">${esc(phone)}</a> · <a class="underline" href="sms:${esc(staffTel(phone))}">Text</a>` : ''}</dd></div>
+      <div><dt class="text-forest/55">Where</dt><dd class="mt-0.5">${esc(loc.address || 'No address saved')}${staffMapLink(loc)}</dd></div>
+      <div><dt class="text-forest/55">Who is working it</dt><dd class="mt-0.5">${others.length ? 'You and ' + esc(listAnd(others)) : 'Just you'}</dd></div>
+      <div><dt class="text-forest/55">How much of the yard</dt><dd class="mt-0.5">${workAreaHtml(r, { admin: true })}</dd></div>
+      <div class="sm:col-span-2"><dt class="text-forest/55">Note for the helpers</dt><dd class="mt-0.5">${note ? esc(note) : '<span class="text-forest/55">No note left.</span>'}</dd></div>
+      <div><dt class="text-forest/55">Your time</dt><dd class="mt-0.5" data-staff-time>${mine || esc(requestTimeBlurb(r) || 'No estimate stored.')}</dd></div>
+      <div><dt class="text-forest/55">What the customer pays</dt><dd class="mt-0.5">${esc(payTypeLabel(r))}<br>${money(requestPrice(r))} + ${money(r.tip)} tip = <strong>${money(requestTotal(r))}</strong> · ${r.payMethod === 'venmo' ? 'Venmo' : 'Cash'}</dd></div>
+    </dl>
+  </article>`;
+}
+function renderStaff() {
+  const boss = isBoss();
+  const myId = staffViewWorkerId();
+  const w = workerById(myId) || { name: 'Helper' };
+  const first = text(w.name).split(/\s+/)[0] || 'Helper';
+  const rows = staffViewRows();
+  const plan = staffViewPlan();
+  const st = staffStats(rows, plan);
+  const done = staffDoneRows(rows).slice(0, 8);
+  const loading = !boss && !state.staffLoaded && !state.staffErr;
+  const next = st.up[0];
+  const phone = esc(LAWN_QUOTE_SETTINGS.contactPhoneDisplay);
+  const err = !boss && state.staffErr === 'permission'
+    ? `<div class="rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 p-4 text-sm mb-6" data-staff-error>We can’t load your jobs yet. Ask Ezra to paste the newest Firestore rules (the file firestore.rules) into Firebase. Until then this page stays empty.</div>`
+    : (!boss && state.staffErr ? `<div class="rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 p-4 text-sm mb-6" data-staff-error>Your jobs could not be loaded right now. Check your connection and refresh the page.</div>` : '');
+  const preview = boss ? `<div class="rounded-2xl border border-forest/15 bg-paper px-4 py-3 mb-6 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm" data-staff-preview>
+      <p class="font-semibold" data-staff-previewing>Previewing as <span class="ml-1 px-2.5 py-1 rounded-full bg-forest text-cream text-sm font-semibold">${esc(first)}</span></p>
+      <span class="text-forest/70">This is what ${esc(first)} sees after signing in. Nothing on this page changes a job.</span>
+      ${staffLinkedTo(myId) ? '' : `<span class="text-forest/70" data-staff-unlinked>No account is linked to ${esc(first)} yet. <button type="button" class="underline font-semibold" data-action="staff-open-team">Add one in the Team tab</button>.</span>`}
+      ${plan || PAY_SKIP.indexOf(myId) >= 0 ? '' : `<span class="text-forest/70" data-staff-nopay>No pay plan is set for ${esc(first)}. <button type="button" class="underline font-semibold" data-action="staff-open-team">Set one up in the Team tab</button>.</span>`}
+    </div>` : '';
+  const kpi4 = plan
+    ? kpiCard('Estimated pay', money(st.weekPay), 'Visit time × your hourly pay', 'last 7 days', { count: st.weekPay, money: true })
+    : kpiCard('Hours', st.weekHours ? formatDuration(st.weekHours, { approx: false }) : '0 hours', 'Time on finished jobs', 'last 7 days');
+  return `<div class="max-w-6xl mx-auto px-4 sm:px-6 py-8 sm:py-10" data-staff-page>
+    <p class="text-xs uppercase tracking-[0.18em] text-teal font-semibold">${boss ? 'Employee view' : 'Helper dashboard'}</p>
+    <h1 class="font-display text-3xl sm:text-4xl mt-1">${boss ? esc(first) + '’s jobs' : 'Your jobs, ' + esc(first)}</h1>
+    <p class="text-sm text-forest/70 mt-2 max-w-2xl">Only jobs where ${boss ? esc(first) + ' is' : 'you are'} one of the helpers show up here. New jobs appear on their own. This page can’t change a job.</p>
+    <div class="mt-6">${preview}${err}</div>
+    ${loading ? `<div class="bg-paper rounded-3xl shadow-card p-8 text-forest/70" data-staff-loading>Loading your jobs…</div>` : `
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-8">
+      ${kpiCard('Next job', next ? formatSlot(requestStartMs(next), requestEndMs(next), true) : 'None yet', next ? 'Soonest first' : 'Nothing booked', 'upcoming')}
+      ${kpiCard('Coming up', String(st.up.length), 'New and accepted jobs', 'upcoming', { count: st.up.length })}
+      ${kpiCard('Finished', String(st.weekCount), 'Done or paid, not TEST', 'last 7 days', { count: st.weekCount })}
+      ${kpi4}
+    </div>
+    ${payCardHtml(plan, boss, first)}
+    <section class="mb-8">
+      <h2 class="font-display text-2xl mb-3">Coming up</h2>
+      ${st.up.length ? `<div class="grid gap-3">${st.up.map(r => staffJobCard(r, myId, plan)).join('')}</div>`
+        : `<div class="bg-paper rounded-3xl shadow-card p-6 text-forest/70" data-staff-empty>No jobs coming up. When a customer books ${boss ? esc(first) : 'you'}, it shows up here.</div>`}
+    </section>
+    <section class="mb-8">
+      <h2 class="font-display text-2xl mb-3">Finished lately</h2>
+      ${done.length ? `<div class="bg-paper rounded-3xl shadow-card p-4 sm:p-5"><ul class="divide-y divide-forest/10">${done.map(r => `<li class="py-2.5 flex flex-wrap items-baseline justify-between gap-2" data-staff-done="${esc(r.id)}">
+          <span><span class="font-semibold">${esc(formatSlot(requestStartMs(r), requestEndMs(r), true))}</span>
+          <span class="text-sm text-forest/70"> · ${esc((r.jobTypeLabels || [])[0] || 'Job')} · ${esc(r.customerName || '')}</span></span>
+          <span class="inline-flex items-center gap-2">${statusBadges(r)}</span>
+        </li>`).join('')}</ul></div>`
+        : `<div class="bg-paper rounded-3xl shadow-card p-6 text-forest/70">Nothing finished yet.</div>`}
+    </section>`}
+    <p class="text-xs text-forest/60 max-w-2xl">Questions about a job? Call or text ${phone}. Only Ezra can change a job’s status or price. If a customer adds a note after booking, Ezra will pass it on.</p>
+  </div>`;
+}
+
+// ---- sign-in side: is this account a helper? ----
+// Looks up this account's helper record. It never throws: "not allowed yet" (the new rules are not published), offline,
+// or simply not a helper all mean "act like a regular customer".
+async function fetchStaffRecord(user) {
+  if (!db || !user || state.previewLock) return null;
+  try {
+    const snap = await db.collection('hire_staff').doc(user.uid).get();
+    if (snap && snap.exists) {
+      const d = snap.data() || {};
+      const w = workerById(text(d.workerId));
+      if (w) return { uid: user.uid, workerId: w.id, name: w.name, email: user.email || '', pay: typeof HNPay !== 'undefined' ? HNPay.fromRecord(d) : null };
+    }
+  } catch (e) {
+    console.warn('staff', e && e.code ? e.code : e);
+  }
+  return null;
+}
+// Remembers the answer and picks the page. It does not draw anything: the caller does. Ignored if someone else
+// signed in while we were asking, and never used for the boss.
+function applyStaff(user, found) {
+  if (!state.user || state.user.uid !== user.uid || isBoss()) return false;
+  state.staff = found;
+  if (found) {
+    listenStaffJobs();
+    if (state.view === 'welcome' || state.view === 'auth' || state.view === 'mine') state.view = 'staff';
+  } else if (state.view === 'staff') {
+    state.view = 'welcome';
+  }
+  return true;
+}
+function listenStaffJobs() {
+  if (!db || !state.staff || unsubStaff) return;
+  state.staffLoaded = false;
+  state.staffErr = '';
+  unsubStaff = db.collection('hire_requests').where('workerIds', 'array-contains', state.staff.workerId)
+    .onSnapshot(snap => {
+      state.staffRequests = snap.docs.map(requestFromSnap).sort((a, b) => requestStartMs(a) - requestStartMs(b));
+      state.staffLoaded = true;
+      state.staffErr = '';
+      if (state.view === 'staff') render();
+    }, err => {
+      console.warn('staff jobs', err);
+      state.staffLoaded = true;
+      state.staffErr = (err && err.code === 'permission-denied') ? 'permission' : 'other';
+      if (state.view === 'staff') render();
+    });
+}
+function listenStaffList() {
+  if (!db || !isBoss() || unsubStaffList) return;
+  unsubStaffList = db.collection('hire_staff')
+    .onSnapshot(snap => {
+      state.staffList = snap.docs.map(doc => {
+        const d = doc.data() || {};
+        return { id: doc.id, email: text(d.email), workerId: text(d.workerId) };
+      });
+      state.staffListErr = '';
+      if (state.view === 'staff' || (state.view === 'admin' && state.adminTab === 'team')) render();
+    }, err => {
+      console.warn('staff list', err);
+      state.staffListErr = (err && err.code === 'permission-denied') ? 'rules' : 'other';
+      if (state.view === 'staff' || (state.view === 'admin' && state.adminTab === 'team')) render();
+    });
+}
+
+// ---- the boss's Team tab ----
+function renderTeam() {
+  const list = staffListRows().slice().sort((a, b) => lower(a.email).localeCompare(lower(b.email)));
+  const tone = state.staffMsgTone === 'ok' ? 'text-teal' : 'text-amber-900';
+  const rulesNote = state.staffListErr === 'rules'
+    ? `<div class="rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 p-4 text-sm mb-6" data-team-rules>The Team list can’t be read yet. Paste the newest rules from the file firestore.rules into Firebase (Firestore Database, Rules, Publish). You can still use Employee view to preview a helper’s page.</div>`
+    : (state.staffListErr ? `<div class="rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 p-4 text-sm mb-6" data-team-rules>The Team list could not be loaded right now.</div>` : '');
+  return `<div class="max-w-6xl mx-auto px-4 sm:px-6 py-8 sm:py-10" data-team-page>
+    <p class="text-xs uppercase tracking-[0.18em] text-teal font-semibold">Boss dashboard</p>
+    <h1 class="font-display text-3xl sm:text-4xl mt-1">Team</h1>
+    <p class="text-sm text-forest/70 mt-2 max-w-2xl">Helpers you add here can sign in and see a “My jobs” page. They only see jobs where they are one of the helpers, and they can’t change anything. They can’t see other customers, your totals, or this dashboard. Use <strong>Employee view</strong> at the top to see exactly what they see.</p>
+    <div class="mt-5">${adminTabs()}</div>
+    ${rulesNote}
+    <section class="bg-paper rounded-3xl shadow-card p-5 sm:p-6 mb-6">
+      <h2 class="font-display text-xl">Employees</h2>
+      ${list.length ? `<ul class="divide-y divide-forest/10 mt-3">${list.map(s => `<li class="py-3 flex flex-wrap items-center justify-between gap-3" data-team-row="${esc(s.id)}">
+          <span class="min-w-0"><span class="font-semibold">${esc((workerById(s.workerId) || {}).name || s.workerId)}</span>
+            <span class="block text-sm text-forest/70 break-all">${esc(s.email || 'No email saved')}</span></span>
+          ${state.confirmStaffRemove === s.id
+            ? `<span class="flex flex-wrap items-center gap-2"><span class="text-sm text-amber-950">Remove their access?</span>
+                <button type="button" class="px-4 py-2 rounded-full bg-amber-900 text-cream text-sm font-semibold" data-action="team-remove-yes" data-id="${esc(s.id)}">Yes, remove</button>
+                <button type="button" class="px-4 py-2 rounded-full border border-forest/15 text-sm font-semibold" data-action="team-remove-cancel">Never mind</button></span>`
+            : `<button type="button" class="px-4 py-2 rounded-full border border-forest/15 bg-cream text-sm font-semibold" data-action="team-remove-ask" data-id="${esc(s.id)}">Remove</button>`}
+        </li>`).join('')}</ul>`
+        : `<p class="text-sm text-forest/70 mt-2" data-team-empty>No employees yet.</p>`}
+    </section>
+    <section class="bg-paper rounded-3xl shadow-card p-5 sm:p-6">
+      <h2 class="font-display text-xl">Add an employee</h2>
+      <ol class="mt-2 text-sm text-forest/80 list-decimal pl-5 space-y-1">
+        <li>They open the site, tap Sign in, then Create account, using the email they will sign in with.</li>
+        <li>Type that same email below and pick which helper they are.</li>
+        <li>Press Add. The next time they sign in (or refresh the page) they land on “My jobs”.</li>
+      </ol>
+      <form data-form="team-add" class="mt-4 grid gap-3 sm:grid-cols-[1fr_12rem_auto] items-end">
+        <label class="text-sm font-medium">Their sign-in email
+          <input type="email" name="teamEmail" value="${esc(state.teamEmail || '')}" autocomplete="off" placeholder="name@example.com" class="mt-1 w-full rounded-2xl border border-forest/15 bg-cream px-3.5 py-2.5 text-sm" />
+        </label>
+        <label class="text-sm font-medium">Which helper are they?
+          <select name="teamWorker" class="mt-1 w-full rounded-2xl border border-forest/15 bg-cream px-3 py-2.5 text-sm">
+            <option value="" ${state.teamWorker ? '' : 'selected'}>Pick one…</option>
+            ${CONFIG.workers.filter(x => PAY_SKIP.indexOf(x.id) < 0).map(x => `<option value="${esc(x.id)}" ${(state.teamWorker || '') === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}
+          </select>
+        </label>
+        <button type="submit" class="px-5 py-2.5 rounded-full bg-forest text-cream text-sm font-semibold hover:bg-teal disabled:opacity-50" ${state.staffSaving ? 'disabled' : ''}>${state.staffSaving ? 'Adding…' : 'Add'}</button>
+      </form>
+      ${state.staffMsg ? `<p class="mt-3 text-sm ${tone}" data-team-msg>${esc(state.staffMsg)}</p>` : ''}
+    </section>
+    ${renderPayPlans()}
+  </div>`;
+}
+const PAY_FIELDS = { payStart: 'start', payBase: 'base', payRaise: 'raise', payEvery: 'every', payMax: 'max' };
+function payPreviewHtml(e) {
+  if (typeof HNPay === 'undefined' || !e) return '';
+  const probs = HNPay.problems(e);
+  if (probs.length) return `<p class="text-sm text-amber-900" data-pay-problem>${esc(probs[0])}</p>`;
+  const plan = HNPay.fromForm(e);
+  const steps = HNPay.steps(plan, { limit: 6 });
+  const more = plan.max == null && plan.raise > 0 ? '<li class="py-1 text-forest/60">…and another raise every ' + plan.every + (plan.every === 1 ? ' month' : ' months') + ', with no top rate.</li>' : '';
+  return `<p class="text-xs uppercase tracking-[0.14em] text-forest/55 font-semibold">What ${esc((workerById(e.workerId) || {}).name || 'they')} will see</p>
+    <ul class="mt-1 text-sm divide-y divide-forest/10">${steps.map(x => `<li class="py-1 flex flex-wrap justify-between gap-x-3"><span>${esc(HNPay.fmtDate(x.from))}</span><span class="tabular-nums">${esc(HNPay.rateText(x.rate))}${x.top ? ' · top rate' : ''}</span></li>`).join('')}${more}</ul>`;
+}
+function refreshPayPreview() {
+  const box = document.querySelector('[data-pay-preview]');
+  if (box && state.payEdit) box.innerHTML = payPreviewHtml(state.payEdit);
+}
+function startPayEdit(workerId) {
+  if (typeof HNPay === 'undefined' || !workerById(workerId)) return;
+  const plan = (state.payPlans || {})[workerId];
+  const d = plan || { start: todayYmd(), base: HNPay.STARTER.base, raise: HNPay.STARTER.raise, every: HNPay.STARTER.every, max: HNPay.STARTER.max };
+  state.payEdit = { workerId, start: d.start, base: String(d.base), raise: String(d.raise), every: String(d.every), max: d.max == null ? '' : String(d.max), hasPlan: !!plan, confirmRemove: false, saving: false, msg: '', tone: '' };
+  state.payMsg = '';
+}
+function payFormHtml(e) {
+  const inp = 'mt-1 w-full rounded-2xl border border-forest/15 bg-cream px-3 py-2.5 text-sm';
+  return `<form data-form="pay-save" class="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-5 items-end">
+    <label class="text-sm font-medium">Plan starts<input type="date" name="payStart" value="${esc(e.start)}" class="${inp}" /></label>
+    <label class="text-sm font-medium">Starting pay ($ an hour)<input type="number" inputmode="decimal" step="0.01" min="1" max="100" name="payBase" value="${esc(e.base)}" class="${inp}" /></label>
+    <label class="text-sm font-medium">Raise ($ an hour)<input type="number" inputmode="decimal" step="0.01" min="0" max="50" name="payRaise" value="${esc(e.raise)}" class="${inp}" /></label>
+    <label class="text-sm font-medium">Raise every (months)<input type="number" inputmode="numeric" step="1" min="1" max="24" name="payEvery" value="${esc(e.every)}" class="${inp}" /></label>
+    <label class="text-sm font-medium">Top pay ($ an hour, optional)<input type="number" inputmode="decimal" step="0.01" min="1" max="200" name="payMax" value="${esc(e.max)}" placeholder="No top" class="${inp}" /></label>
+    <div class="sm:col-span-2 lg:col-span-5 rounded-2xl bg-cream/70 border border-forest/10 px-4 py-3" data-pay-preview>${payPreviewHtml(e)}</div>
+    <div class="sm:col-span-2 lg:col-span-5 flex flex-wrap items-center gap-2">
+      <button type="submit" class="px-5 py-2.5 rounded-full bg-forest text-cream text-sm font-semibold hover:bg-teal disabled:opacity-50" ${e.saving ? 'disabled' : ''}>${e.saving ? 'Saving…' : 'Save pay plan'}</button>
+      <button type="button" class="px-4 py-2 rounded-full border border-forest/15 text-sm font-semibold" data-action="pay-cancel">Cancel</button>
+      ${e.hasPlan ? (e.confirmRemove
+        ? `<span class="text-sm text-amber-950 ml-2">Remove this plan?</span><button type="button" class="px-4 py-2 rounded-full bg-amber-900 text-cream text-sm font-semibold" data-action="pay-remove-yes">Yes, remove</button><button type="button" class="px-4 py-2 rounded-full border border-forest/15 text-sm font-semibold" data-action="pay-remove-cancel">Keep it</button>`
+        : `<button type="button" class="px-4 py-2 rounded-full border border-forest/15 text-sm font-semibold" data-action="pay-remove-ask">Remove plan</button>`) : ''}
+    </div>
+    ${e.msg ? `<p class="sm:col-span-2 lg:col-span-5 text-sm ${e.tone === 'ok' ? 'text-teal' : 'text-amber-900'}" data-pay-msg>${esc(e.msg)}</p>` : ''}
+  </form>`;
+}
+function renderPayPlans() {
+  if (typeof HNPay === 'undefined') return '';
+  const workers = CONFIG.workers.filter(w => PAY_SKIP.indexOf(w.id) < 0);
+  const today = todayYmd();
+  const edit = state.payEdit;
+  return `<section class="bg-paper rounded-3xl shadow-card p-5 sm:p-6 mt-6" data-pay-section>
+    <h2 class="font-display text-xl">Pay plans</h2>
+    <p class="text-sm text-forest/70 mt-1 max-w-2xl">What each helper earns per hour, and when it goes up. Only you and that helper can see their plan. It shows on their “My jobs” page, and in Employee view. Leave a helper without a plan if they don’t get one.</p>
+    <ul class="divide-y divide-forest/10 mt-3">
+      ${workers.map(w => {
+        const plan = (state.payPlans || {})[w.id];
+        const editing = edit && edit.workerId === w.id;
+        return `<li class="py-3" data-pay-row="${esc(w.id)}">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <span class="min-w-0"><span class="font-semibold">${esc(w.name)}</span>
+              <span class="block text-sm text-forest/70" data-pay-summary>${plan ? esc(HNPay.summary(plan, today)) : 'No pay plan.'}</span></span>
+            ${editing ? '' : `<button type="button" class="px-4 py-2 rounded-full border border-forest/15 bg-cream text-sm font-semibold" data-action="pay-edit" data-worker="${esc(w.id)}">${plan ? 'Change' : 'Set up'}</button>`}
+          </div>
+          ${editing ? payFormHtml(edit) : ''}
+        </li>`;
+      }).join('')}
+    </ul>
+    ${state.payMsg ? `<p class="mt-3 text-sm ${state.payMsgTone === 'ok' ? 'text-teal' : 'text-amber-900'}" data-pay-note>${esc(state.payMsg)}</p>` : ''}
+  </section>`;
+}
+// Saves the plan in the boss's own profile (works with the rules already published), then copies it into each helper
+// record for that person so their own page can show it. The copy needs the newest rules; if that fails the plan is still saved.
+async function savePay() {
+  const e = state.payEdit;
+  if (!e || e.saving || !isBoss() || typeof HNPay === 'undefined') return;
+  const probs = HNPay.problems(e);
+  if (probs.length) { e.msg = probs[0]; e.tone = 'warn'; render(); return; }
+  if (!db || !state.user) { e.msg = 'The site is not connected to Firebase right now.'; e.tone = 'warn'; render(); return; }
+  const plan = HNPay.fromForm(e), rec = HNPay.toRecord(plan), id = e.workerId;
+  const name = (workerById(id) || {}).name || 'They';
+  e.saving = true; e.msg = ''; render();
+  try {
+    await db.collection('hire_users').doc(state.user.uid).set({ staffPay: { [id]: rec }, updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
+  } catch (err) {
+    console.warn('pay save', err);
+    e.saving = false; e.tone = 'warn';
+    e.msg = err && err.code === 'permission-denied' ? 'Firebase said no, so nothing was saved.' : 'Could not save right now. Check your connection and try again.';
+    render(); return;
+  }
+  state.payPlans = Object.assign({}, state.payPlans, { [id]: plan });
+  if (state.profile) state.profile.staffPay = Object.assign({}, state.profile.staffPay || {}, { [id]: rec });
+  const mine = staffListRows().filter(x => x.workerId === id);
+  let copied = 0, denied = false, other = false;
+  for (const x of mine) {
+    try { await db.collection('hire_staff').doc(x.id).update(rec); copied++; }
+    catch (err2) { console.warn('pay copy', err2); if (err2 && err2.code === 'permission-denied') denied = true; else other = true; }
+  }
+  if (!mine.length) state.payMsg = 'Saved. It shows in Employee view now. When ' + name + ' has an account and you add them under Employees, they see it too.';
+  else if (denied) state.payMsg = 'Saved on your side. ' + name + ' can’t see it yet because the newest rules (the file firestore.rules) are not published. Paste them into Firebase, press Publish, then press Save again.';
+  else if (other) state.payMsg = 'Saved on your side, but ' + name + '’s copy did not update. Press Save again in a moment.';
+  else state.payMsg = 'Saved. ' + name + ' sees this on their “My jobs” page.';
+  state.payMsgTone = denied || other ? 'warn' : 'ok';
+  state.payEdit = null;
+  render();
+}
+async function removePay() {
+  const e = state.payEdit;
+  if (!e || e.saving || !isBoss() || !db || !state.user) return;
+  const id = e.workerId, name = (workerById(id) || {}).name || 'They';
+  e.saving = true; render();
+  try {
+    await db.collection('hire_users').doc(state.user.uid).set({ staffPay: { [id]: firebase.firestore.FieldValue.delete() }, updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
+  } catch (err) {
+    console.warn('pay remove', err);
+    e.saving = false; e.confirmRemove = false; e.tone = 'warn'; e.msg = 'Could not remove it right now. Try again in a moment.';
+    render(); return;
+  }
+  const next = Object.assign({}, state.payPlans); delete next[id]; state.payPlans = next;
+  if (state.profile && state.profile.staffPay) { const sp = Object.assign({}, state.profile.staffPay); delete sp[id]; state.profile.staffPay = sp; }
+  let failed = false;
+  for (const x of staffListRows().filter(y => y.workerId === id)) {
+    const gone = {}; HNPay.RECORD_KEYS.forEach(k => { gone[k] = firebase.firestore.FieldValue.delete(); });
+    try { await db.collection('hire_staff').doc(x.id).update(gone); } catch (err2) { console.warn('pay copy remove', err2); failed = true; }
+  }
+  state.payMsg = failed ? 'Removed on your side. ' + name + '’s own copy could not be cleared yet (the newest rules may not be published).' : 'Removed. ' + name + ' no longer has a pay plan.';
+  state.payMsgTone = failed ? 'warn' : 'ok';
+  state.payEdit = null;
+  render();
+}
+async function teamAdd() {
+  if (state.staffSaving) return;
+  const email = lower(state.teamEmail);
+  const workerId = state.teamWorker || '';
+  const say = (msg, tone) => { state.staffMsg = msg; state.staffMsgTone = tone || 'warn'; render(); };
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { say('Type their full sign-in email, like name@example.com.'); return; }
+  if (!workerById(workerId) || PAY_SKIP.indexOf(workerId) >= 0) { say('Pick which helper they are.'); return; }
+  const acct = (state.customers || []).find(c => lower(c.email) === email);
+  if (!acct) { say('No account uses that email yet. Ask them to open the site, tap Sign in, then Create account with this email. Then press Add again.'); return; }
+  if (acct.role === 'admin') { say('That is the boss account, so it already sees everything.'); return; }
+  if (!db) { say('The site is not connected to Firebase right now.'); return; }
+  state.staffSaving = true;
+  state.staffMsg = '';
+  render();
+  try {
+    const plan = (state.payPlans || {})[workerId];
+    await db.collection('hire_staff').doc(acct.id).set(Object.assign({
+      email: acct.email,
+      workerId,
+      addedAt: firebase.firestore.FieldValue.serverTimestamp()
+    }, plan && typeof HNPay !== 'undefined' ? HNPay.toRecord(plan) : {}));
+    state.teamEmail = '';
+    state.staffSaving = false;
+    say('Added. The next time they sign in (or refresh the page), they land on “My jobs”.' + (plan ? ' Their pay plan came along.' : ''), 'ok');
+  } catch (err) {
+    console.warn('team add', err);
+    state.staffSaving = false;
+    say(err && err.code === 'permission-denied'
+      ? 'Firebase said no. The newest rules (the file firestore.rules) are not published yet. Paste them into Firebase, press Publish, then try again.'
+      : 'Could not add them right now. Try again in a moment.');
+  }
+}
+async function teamRemove(id) {
+  state.confirmStaffRemove = '';
+  if (!db || !id) { render(); return; }
+  try {
+    await db.collection('hire_staff').doc(id).delete();
+    state.staffMsg = 'Removed. They no longer see “My jobs”.';
+    state.staffMsgTone = 'ok';
+  } catch (err) {
+    console.warn('team remove', err);
+    state.staffMsg = err && err.code === 'permission-denied'
+      ? 'Firebase said no. The newest rules (the file firestore.rules) are not published yet.'
+      : 'Could not remove them right now. Try again in a moment.';
+    state.staffMsgTone = 'warn';
+  }
+  render();
+}
+// ===== end Helpers (employees) =====
+
 // ===== Snow forecast (Open-Meteo) =====
 // A daily weather and snow panel. Real data only: it comes from Open-Meteo, a free service
 // that needs no key. The answer is saved in localStorage once per calendar day (Kansas City
@@ -13048,6 +13563,9 @@ async function onClick(ev) {
       }
     } else if (view === 'mine') {
       state.view = state.user ? ((isBoss() && !bossInCustomerView()) ? 'admin' : 'mine') : 'auth';
+    } else if (view === 'staff') {
+      if (isBoss()) { state.bossMode = 'employee'; saveBossMode('employee'); state.view = 'staff'; }
+      else state.view = state.staff ? 'staff' : 'welcome';
     } else if (view === 'admin') {
       if (isBoss()) { state.bossMode = 'boss'; saveBossMode('boss'); state.view = 'admin'; }
       else state.view = 'welcome';
@@ -13073,6 +13591,21 @@ async function onClick(ev) {
     setBossMode(btn.getAttribute('data-mode') || 'boss');
     return;
   }
+  if (action === 'staff-open-team') {
+    if (!isBoss()) return;
+    state.bossMode = 'boss'; saveBossMode('boss');
+    state.view = 'admin'; state.adminTab = 'team'; state.selectedId = null;
+    render();
+    return;
+  }
+  if (action === 'team-remove-ask') { if (isBoss()) { state.confirmStaffRemove = btn.getAttribute('data-id') || ''; state.staffMsg = ''; render(); } return; }
+  if (action === 'team-remove-cancel') { state.confirmStaffRemove = ''; render(); return; }
+  if (action === 'team-remove-yes') { if (isBoss()) await teamRemove(btn.getAttribute('data-id') || ''); return; }
+  if (action === 'pay-edit') { if (isBoss()) { startPayEdit(btn.getAttribute('data-worker') || ''); render(); } return; }
+  if (action === 'pay-cancel') { state.payEdit = null; render(); return; }
+  if (action === 'pay-remove-ask') { if (state.payEdit) { state.payEdit.confirmRemove = true; render(); } return; }
+  if (action === 'pay-remove-cancel') { if (state.payEdit) { state.payEdit.confirmRemove = false; render(); } return; }
+  if (action === 'pay-remove-yes') { if (isBoss()) await removePay(); return; }
   if (action === 'dismiss-banner') { state.banner = ''; render(); return; }
   if (action === 'auth-mode') {
     state.authMode = btn.getAttribute('data-mode') || 'signin';
@@ -13105,7 +13638,7 @@ async function onClick(ev) {
   }
   if (action === 'admin-tab') {
     state.adminTab = btn.getAttribute('data-tab') || 'overview';
-    state.selectedId = (state.adminTab === 'hours' || state.adminTab === 'daysoff' || state.adminTab === 'customers') ? null : state.selectedId;
+    state.selectedId = (state.adminTab === 'hours' || state.adminTab === 'daysoff' || state.adminTab === 'customers' || state.adminTab === 'team') ? null : state.selectedId;
     if (state.adminTab !== 'customers') state.customerHouseFocus = null;
     if (state.adminTab === 'hours') { state.hoursDraft = null; state.hoursMsg = ''; }
     render();
@@ -13430,6 +13963,21 @@ async function onSubmit(ev) {
   const form = ev.target.closest('form');
   if (!form) return;
   ev.preventDefault();
+  if (form.getAttribute('data-form') === 'pay-save') {
+    if (!isBoss() || !state.payEdit) return;
+    const fd = new FormData(form);
+    Object.keys(PAY_FIELDS).forEach(k => { if (fd.has(k)) state.payEdit[PAY_FIELDS[k]] = String(fd.get(k)); });
+    await savePay();
+    return;
+  }
+  if (form.getAttribute('data-form') === 'team-add') {
+    if (!isBoss()) return;
+    const fd = new FormData(form);
+    state.teamEmail = String(fd.get('teamEmail') || '');
+    state.teamWorker = String(fd.get('teamWorker') || '');
+    await teamAdd();
+    return;
+  }
   if (form.getAttribute('data-form') === 'auth') {
     const fd = new FormData(form);
     const email = String(fd.get('email') || '');
@@ -13571,6 +14119,8 @@ function onInput(ev) {
   if (name === 'email' && state.view === 'request') { state.draft.email = el.value; saveDraft(); return; }
   if (name === 'phone') { state.draft.phone = el.value; saveDraft(); return; }
   if (name === 'customerQuery') { state.customerQuery = el.value; render(); return; }
+  if (name === 'teamEmail') { state.teamEmail = el.value; return; }
+  if (PAY_FIELDS[name] && state.payEdit) { state.payEdit[PAY_FIELDS[name]] = el.value; state.payEdit.msg = ''; refreshPayPreview(); return; }
   if (name === 'daysOffMonth' || name === 'daysOffYear') {
     const cur = ensureDaysOffMonth();
     if (name === 'daysOffMonth') cur.month = Number(el.value) || cur.month;
@@ -13584,6 +14134,8 @@ function onInput(ev) {
 async function onChange(ev) {
   const el = ev.target;
   const name0 = el && el.name;
+  if (name0 === 'teamWorker') { state.teamWorker = el.value; return; }
+  if (PAY_FIELDS[name0] && state.payEdit) { state.payEdit[PAY_FIELDS[name0]] = el.value; refreshPayPreview(); return; }
   if (name0 === 'daysOffMonth' || name0 === 'daysOffYear') {
     const cur = ensureDaysOffMonth();
     if (name0 === 'daysOffMonth') cur.month = Number(el.value) || cur.month;
@@ -13776,7 +14328,7 @@ function samplePreviewRequests() {
   const nearby = { lat: 39.1706, lng: -94.5859, address: '1200 NW Briarcliff Pkwy, Kansas City, MO 64116', zip: '64116', area: 'Briarcliff & Claymont' };
   const east = { lat: 39.1620, lng: -94.5750, address: '4100 N Oak Trafficway, Kansas City, MO 64116', zip: '64116', area: 'River View' };
   const mk = (id, over, status, worker, types, labels, price, tip, pay, loc, name, slot, extra) => Object.assign({
-    id, status, workerId: worker.id, workerName: worker.name,
+    id, status, workerId: worker.id, workerIds: [worker.id], workerName: worker.name,
     customerName: name, customerEmail: name.split(' ')[0].toLowerCase() + '@example.com', customerPhone: '816-555-0142',
     jobTypes: types, jobTypeLabels: labels, jobNote: '',
     location: loc, price, tip, total: (extra && extra.priceFinal != null ? extra.priceFinal : price) + tip,
@@ -13996,6 +14548,38 @@ window.__HireNearbyTest = {
     }
     render();
     setTimeout(() => { if (adminMap) { resizeMap(adminMap); drawAdminJobs(); } }, 200);
+  },
+  showStaff(requests, opts) {
+    opts = opts || {};
+    state.previewLock = true;
+    state.ready = true;
+    state.bootError = '';
+    state.banner = '';
+    state.staffList = opts.staffList || [];
+    state.staffListErr = opts.staffListErr || '';
+    if (opts.asEmployee) {
+      previewBoss = false;
+      const wid = opts.workerId || 'gabriel';
+      state.user = { uid: 'preview-employee', email: opts.email || 'helper@example.com' };
+      state.profile = { name: (workerById(wid) || {}).name || 'Helper', email: state.user.email, role: 'customer' };
+      state.staff = { uid: 'preview-employee', workerId: wid, name: (workerById(wid) || {}).name || wid, email: state.user.email };
+      state.staff.pay = opts.pay || null;
+      state.staffRequests = requests || samplePreviewRequests();
+      state.staffLoaded = opts.loaded !== false;
+      state.staffErr = opts.err || '';
+      state.bossMode = 'boss';
+    } else {
+      previewBoss = true;
+      state.user = { uid: 'preview-boss', email: 'ezra@example.com' };
+      state.profile = { name: 'Ezra Augur', email: 'ezra@example.com', role: 'admin' };
+      state.staff = null;
+      state.allRequests = requests || samplePreviewRequests();
+      state.staffPreviewId = opts.workerId || '';
+      state.payPlans = opts.payPlans || {};
+      state.bossMode = 'employee';
+    }
+    state.view = 'staff';
+    render();
   },
   showMine(requests) {
     previewBoss = false;

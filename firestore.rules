@@ -1,4 +1,5 @@
-// HireNearby Firestore rules. This file is a copy of what is published in Firebase (last published December 21, 2026).
+// HireNearby Firestore rules. Everything here was published in Firebase on December 21, 2026, except the parts marked
+// NEW (helper accounts, added December 22, 2026). Those only work after you paste this whole file into Firebase.
 // To change the rules: edit here, then in Firebase open Firestore Database > Rules, paste all of this, and press Publish.
 // Keep the boss email(s) below the same as CONFIG.adminEmails in index.html (lowercase).
 rules_version = '2';
@@ -18,6 +19,25 @@ service cloud.firestore {
       return signedIn() && request.auth.token.email in [
         'eaugur30@ncblazers.org'
       ];
+    }
+
+    // NEW (December 22, 2026): helpers (employees). The boss adds a helper in the dashboard's Team tab, which saves one
+    // small record in hire_staff under the helper's account id. A helper can read only the jobs where their helper id is
+    // in the job's workerIds list. They cannot change anything, and they cannot read customers, plans, or logs.
+    function staffPath(uid) {
+      return /databases/$(database)/documents/hire_staff/$(uid);
+    }
+
+    function isStaff() {
+      return signedIn() && exists(staffPath(request.auth.uid));
+    }
+
+    function staffWorkerId() {
+      return get(staffPath(request.auth.uid)).data.workerId;
+    }
+
+    function staffCanSee(d) {
+      return isStaff() && staffWorkerId() in d.workerIds;
     }
 
     // GrokShare saves (do not change this block)
@@ -46,10 +66,44 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // NEW (December 22, 2026): who counts as a helper. Only the boss can write it. A helper can read their own record.
+    // The optional pay fields (payStart, payBase, payRaise, payEvery, payMax) are the helper's pay plan. Only the boss
+    // and that helper can read it. Keep the limits the same as HNPay.LIMITS in hn/hn-pay.js.
+    function staffPayOk(d) {
+      return !d.keys().hasAny(['payStart', 'payBase', 'payRaise', 'payEvery', 'payMax'])
+        || (d.keys().hasAll(['payStart', 'payBase', 'payRaise', 'payEvery'])
+          && d.payStart is string
+          && d.payStart.matches('^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$')
+          && d.payBase is number && d.payBase >= 1 && d.payBase <= 100
+          && d.payRaise is number && d.payRaise >= 0 && d.payRaise <= 50
+          && d.payEvery is int && d.payEvery >= 1 && d.payEvery <= 24
+          && (!('payMax' in d) || (d.payMax is number && d.payMax >= d.payBase && d.payMax <= 200)));
+    }
+
+    function staffRecordOk(d) {
+      return d.keys().hasOnly(['email', 'workerId', 'addedAt', 'payStart', 'payBase', 'payRaise', 'payEvery', 'payMax'])
+        && d.keys().hasAll(['email', 'workerId', 'addedAt'])
+        && d.email is string && d.email.size() <= 120
+        && d.workerId is string && d.workerId.matches('^[a-z0-9_-]{1,40}$')
+        && staffPayOk(d);
+    }
+
+    match /hire_staff/{uid} {
+      allow read: if isYou(uid) || isAdmin();
+      allow create: if isAdmin()
+        && staffRecordOk(request.resource.data)
+        && request.resource.data.addedAt == request.time;
+      allow update: if isAdmin()
+        && staffRecordOk(request.resource.data)
+        && request.resource.data.addedAt == resource.data.addedAt;
+      allow delete: if isAdmin();
+    }
+
     // HireNearby job requests
     match /hire_requests/{id} {
       allow read: if isAdmin()
-        || (signedIn() && resource.data.customerId == request.auth.uid);
+        || (signedIn() && resource.data.customerId == request.auth.uid)
+        || staffCanSee(resource.data);
 
       // Regular customers cannot mark a request as a test or as excluded.
       // The boss can create test requests (from Customer view) with test == true.
