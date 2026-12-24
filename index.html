@@ -689,6 +689,34 @@ function hnRunNums() {
 }
 function jobTypeById(id) { return CONFIG.jobTypes.find(j => j.id === id); }
 function workerById(id) { return CONFIG.workers.find(w => w.id === id); }
+// ---- who is in the business ----
+// The boss can switch a helper out of the business, and back in, on the Team tab. The list is saved as "teamOut"
+// in the same public settings document as the work hours, so every customer's screen follows it right away.
+// Out means customers can't see or book that helper. Jobs already booked stay where they are.
+const TEAM_ALWAYS_IN = ['ezra'];   // the boss has no switch
+function teamOutIds() {
+  const raw = state.availability && state.availability.teamOut;
+  const list = Array.isArray(raw) ? raw : [];
+  return (CONFIG.workers || []).map(w => w.id).filter(id => list.indexOf(id) >= 0 && TEAM_ALWAYS_IN.indexOf(id) < 0);
+}
+function workerOut(id) { return teamOutIds().indexOf(id) >= 0; }
+function activeWorkers() { return (CONFIG.workers || []).filter(w => !workerOut(w.id)); }
+// Until the first answer from the database arrives, the front page keeps its team cards hidden, so a helper who is
+// switched out never flashes on screen. Previews and a missing database count as answered.
+function availabilityKnown() { return !!(state.availabilityReady || state.previewLock || !db); }
+// If a helper is switched out while someone is part-way through a booking, drop him from that booking and work the
+// price and the time out again for the smaller crew, so nobody sends a request priced for a helper who can't come.
+function pruneOutHelpers() {
+  const d = state.draft;
+  if (!d) return;
+  const raw = (Array.isArray(d.workerIds) ? d.workerIds : []).concat(d.workerId ? [d.workerId] : []);
+  if (!raw.some(id => id && workerOut(id))) return;
+  const keep = selectedWorkerIds(d);
+  d.workerIds = keep.slice();
+  d.workerId = keep[0] || '';
+  try { refreshCrewDraft(); } catch (e) { console.warn('crew', e); }
+  saveDraft();
+}
 function workerCannotDoIds(w) {
   const worker = typeof w === 'string' ? workerById(w) : w;
   return (worker && Array.isArray(worker.cannotDo)) ? worker.cannotDo.slice() : [];
@@ -760,9 +788,9 @@ function hasRealHome(w) {
 }
 function selectedWorkerIds(draft) {
   const d = draft || state.draft;
-  const ids = (d.workerIds || []).filter(id => workerById(id));
+  const ids = (d.workerIds || []).filter(id => workerById(id) && !workerOut(id));
   if (ids.length) return uniqueIds(ids);
-  return d.workerId && workerById(d.workerId) ? [d.workerId] : [];
+  return d.workerId && workerById(d.workerId) && !workerOut(d.workerId) ? [d.workerId] : [];
 }
 function uniqueIds(ids) {
   const seen = {};
@@ -1231,7 +1259,7 @@ function helpersForCount(n, draft) {
   const covering = coveringWorkers((d && d.location) || null).filter(w => !d || !d.location || w.covers).map(w => w.id);
   const order = (CONFIG.workerOrder || []).concat((CONFIG.workers || []).map(w => w.id));
   const ids = [];
-  const add = id => { if (id && workerById(id) && workerCanDoSelectedJobs(id, d) && !ids.includes(id) && ids.length < want) ids.push(id); };
+  const add = id => { if (id && workerById(id) && !workerOut(id) && workerCanDoSelectedJobs(id, d) && !ids.includes(id) && ids.length < want) ids.push(id); };
   selected.slice().sort((a, b) => workerSortIndex(a) - workerSortIndex(b)).forEach(add);
   covering.forEach(add);
   order.forEach(add);
@@ -1275,7 +1303,7 @@ function crewEstimate(draft, n) {
 }
 function maxCrewSize(draft) {
   const d = draft || state.draft;
-  const eligible = (CONFIG.workers || []).filter(w => workerCanDoSelectedJobs(w, d));
+  const eligible = activeWorkers().filter(w => workerCanDoSelectedJobs(w, d));
   const total = eligible.length || 1;
   if (!d.location) return total;
   const n = coveringWorkers(d.location).filter(w => w.covers && workerCanDoSelectedJobs(w, d)).length;
@@ -1351,7 +1379,7 @@ const BIG_JOB_ONE_HOURS = 4;
 const BIG_JOB_TWO_HOURS = 8;
 function coveringHelperIds(draft) {
   const d = draft || state.draft;
-  if (!d.location) return (CONFIG.workers || []).filter(w => workerCanDoSelectedJobs(w, d)).map(w => w.id);
+  if (!d.location) return activeWorkers().filter(w => workerCanDoSelectedJobs(w, d)).map(w => w.id);
   return coveringWorkers(d.location).filter(w => w.covers && workerCanDoSelectedJobs(w, d)).map(w => w.id);
 }
 function bigJobAdvice(draft, selectedN) {
@@ -5900,6 +5928,10 @@ const state = {
   hoursMsg: '',
   hoursTone: '',
   hoursSaving: false,
+  availabilityReady: false,
+  teamOutSaving: '',
+  teamOutMsg: '',
+  teamOutTone: '',
   daysOffMonth: null,
   daysOffArmed: '',
   daysOffMsg: '',
@@ -6827,7 +6859,7 @@ function drawAdminJobs() {
 }
 
 function coveringWorkers(loc) {
-  return CONFIG.workers.map(w => {
+  return activeWorkers().map(w => {
     const miles = loc ? milesBetween(workerCenter(w), loc) : Infinity;
     const covers = loc ? miles <= workerRadius(w) : false;
     const skills = w.skills || [];
@@ -6964,12 +6996,18 @@ function listenPublic() {
   if (!unsubAvail) {
     unsubAvail = db.collection('hire_settings').doc('availability').onSnapshot(snap => {
       state.availability = snap.exists ? (snap.data() || null) : null;
+      state.availabilityReady = true;
+      pruneOutHelpers();
       if (state.view === 'admin' && state.adminTab === 'hours' && !state.hoursSaving) state.hoursDraft = null;
       render();
     }, err => {
       console.warn('availability', err);
       if (err && err.code === 'permission-denied') state.publicRulesMissing = true;
+      state.availabilityReady = true;
+      render();
     });
+    // If the database never answers (no signal), show the team anyway after a few seconds.
+    setTimeout(() => { if (!state.availabilityReady) { state.availabilityReady = true; render(); } }, 4000);
   }
   if (!unsubBusy) {
     unsubBusy = db.collection('hire_busy_slots').onSnapshot(snap => {
@@ -7356,6 +7394,7 @@ function holidayClosedLabel(y, m, d) {
   return r.closedLabel || ('Nobody is working ' + formatYmdNice(ymdKey(y, m, d)) + ', so that day can’t be booked.');
 }
 function workerAwayReason(workerId, y, m, d) {
+  if (workerOut(workerId)) return 'Not taking jobs right now';
   const r = holidayRuleOn(y, m, d);
   if (!r || r.closed) return '';
   const away = r.away || [];
@@ -7364,6 +7403,7 @@ function workerAwayReason(workerId, y, m, d) {
   return '';
 }
 function dayWindowFor(workerId, y, m, d) {
+  if (workerOut(workerId)) return null;
   const r = holidayRuleOn(y, m, d);
   if (r && r.closed) return null;
   if (workerAwayReason(workerId, y, m, d)) return null;
@@ -7383,11 +7423,11 @@ function bookableWorkerIdsOn(y, m, d) {
   return (CONFIG.workers || []).filter(w => dayWindowFor(w.id, y, m, d) && workerCanDoSelectedJobs(w)).map(w => w.id);
 }
 function jobUnavailabilityNote(y, m, d) {
-  const here = (CONFIG.workers || []).filter(w => {
+  const here = activeWorkers().filter(w => {
     if (holidayClosedOn(y, m, d)) return false;
     const r = holidayRuleOn(y, m, d);
     if (r && r.closed) return false;
-    const away = r && (r.away || []);
+    const away = (r && r.away) || [];
     if (away.indexOf(w.id) >= 0) return false;
     if (r && r.available && r.available.length && r.available.indexOf(w.id) < 0) return false;
     return true;
@@ -7538,9 +7578,12 @@ function customerMonthNotes(year, month, dim) {
     if (over && over.mode === 'nobody') {
       nobodyKeys.push(ymdKey(year, month, d));
     } else if (over && over.mode === 'out') {
-      const who = listAnd(over.out.map(workerFirst));
-      const verb = over.out.length > 1 ? 'aren’t' : 'isn’t';
-      markLines.push(who + ' ' + verb + ' here ' + formatYmdNice(ymdKey(year, month, d)) + '.');
+      const shown = over.out.filter(id => !workerOut(id));
+      if (shown.length) {
+        const who = listAnd(shown.map(workerFirst));
+        const verb = shown.length > 1 ? 'aren’t' : 'isn’t';
+        markLines.push(who + ' ' + verb + ' here ' + formatYmdNice(ymdKey(year, month, d)) + '.');
+      }
     } else if (holidayClosedOn(year, month, d)) {
       nobodyKeys.push(ymdKey(year, month, d));
     }
@@ -7561,17 +7604,20 @@ function customerMonthNotes(year, month, dim) {
   rules.forEach(r => {
     if (parseYmdStamp(r.end) < start || parseYmdStamp(r.start) > end) return;
     if (r.closed || !(r.away && r.away.length)) return;
+    const awayShown = r.away.filter(id => !workerOut(id));
+    if (!awayShown.length) return;
     let except = [];
     for (let d = 1; d <= dim; d++) {
       const t = ymdStamp(year, month, d);
       if (t < parseYmdStamp(r.start) || t > parseYmdStamp(r.end)) continue;
       if (daysOffOn(year, month, d)) except.push(formatYmdNice(ymdKey(year, month, d)));
     }
-    const who = listAnd((r.away || []).map(id => (workerById(id) || {}).name || id));
-    const here = (CONFIG.workers || []).filter(w => (r.away || []).indexOf(w.id) < 0);
+    const who = listAnd(awayShown.map(id => (workerById(id) || {}).name || id));
+    const here = activeWorkers().filter(w => (r.away || []).indexOf(w.id) < 0);
     const remain = here.filter(w => workerCanDoSelectedJobs(w)).map(w => w.name);
-    let line = who + (r.away.length > 1 ? ' are' : ' is') + ' out of town ' + formatYmdNice(r.start) + ' through ' + formatYmdNice(r.end);
+    let line = who + (awayShown.length > 1 ? ' are' : ' is') + ' out of town ' + formatYmdNice(r.start) + ' through ' + formatYmdNice(r.end);
     if (remain.length) line += '. Only ' + listAnd(remain) + ' can be booked those days, 8 AM–8 PM';
+    else if (!here.length) line += '. Nobody can be booked those days';
     else if (here.length && ((state.draft || {}).jobTypes || []).length) {
       const reason = here.map(w => workerCannotDoReason(w)).filter(Boolean)[0];
       const jobBit = listAnd(((state.draft || {}).jobTypes || []).map(jobShortLabel)) || 'this job';
@@ -8160,7 +8206,7 @@ function renderHoursEditor() {
       </tr>`;
     }).join('');
     return `<section class="bg-paper rounded-3xl shadow-card p-5 sm:p-6">
-      <div class="flex items-center gap-3 mb-3">${photoEl(w,'h-12 w-12')}<div><h2 class="font-display text-xl">${esc(w.name)}</h2><p class="text-xs text-forest/60">${moneyShort(workerRate(w))} an hour</p></div></div>
+      <div class="flex items-center gap-3 mb-3">${photoEl(w,'h-12 w-12')}<div><h2 class="font-display text-xl">${esc(w.name)}</h2><p class="text-xs text-forest/60">${moneyShort(workerRate(w))} an hour</p>${workerOut(w.id) ? '<p class="text-xs text-amber-900 mt-0.5" data-hours-out>Out of the business right now. Customers can’t book them.</p>' : ''}</div></div>
       <div class="overflow-x-auto"><table class="w-full text-sm">${rows}</table></div>
     </section>`;
   }).join('');
@@ -9222,7 +9268,7 @@ function plState() {
   if (p.tier !== 'basic' && p.tier !== 'premium') p.tier = 'basic';
   if (p.visitsUnit !== 'week' && p.visitsUnit !== 'month') p.visitsUnit = 'week';
   if (p.billingCycle !== 'monthly' && p.billingCycle !== 'weekly') p.billingCycle = 'monthly';
-  if (!p.helperId || !LAWN_QUOTE_SETTINGS.mowingSpeedSqFtPerHour[p.helperId]) p.helperId = 'ezra';
+  if (!p.helperId || !LAWN_QUOTE_SETTINGS.mowingSpeedSqFtPerHour[p.helperId] || workerOut(p.helperId)) p.helperId = 'ezra';
   if (!(Number(p.visitsCount) >= 1)) p.visitsCount = 1;
   return p;
 }
@@ -9233,7 +9279,7 @@ function lqState() {
   if (!state.lawnQuote) state.lawnQuote = { helperId: 'ezra', tier: 'basic' };
   const q = state.lawnQuote;
   if (q.tier !== 'basic' && q.tier !== 'premium') q.tier = 'basic';
-  if (!q.helperId || !LAWN_QUOTE_SETTINGS.mowingSpeedSqFtPerHour[q.helperId]) q.helperId = 'ezra';
+  if (!q.helperId || !LAWN_QUOTE_SETTINGS.mowingSpeedSqFtPerHour[q.helperId] || workerOut(q.helperId)) q.helperId = 'ezra';
   return q;
 }
 function lqSpeedFor(helperId) {
@@ -9460,7 +9506,7 @@ function renderLawnQuoteCard() {
     ['ezra', 'Ezra', LAWN_QUOTE_SETTINGS.mowingSpeedSqFtPerHour.ezra],
     ['owen', 'Owen', LAWN_QUOTE_SETTINGS.mowingSpeedSqFtPerHour.owen],
     ['gabriel', 'Gabriel', LAWN_QUOTE_SETTINGS.mowingSpeedSqFtPerHour.gabriel]
-  ];
+  ].filter(w => !workerOut(w[0]));
   const driveNote = m.drivewaySqFt === 0
     ? '0 sq ft (no driveway — walks still blown)'
     : m.drivewaySqFt.toLocaleString() + ' sq ft';
@@ -9536,7 +9582,7 @@ function lqClick(btn, action) {
   }
   if (action === 'lq-worker') {
     const id = btn.getAttribute('data-id');
-    if (id && LAWN_QUOTE_SETTINGS.mowingSpeedSqFtPerHour[id]) {
+    if (id && LAWN_QUOTE_SETTINGS.mowingSpeedSqFtPerHour[id] && !workerOut(id)) {
       q.helperId = id;
       plState().helperId = id;
     }
@@ -10761,7 +10807,7 @@ function renderPlans() {
       ['ezra', 'Ezra', LAWN_QUOTE_SETTINGS.mowingSpeedSqFtPerHour.ezra],
       ['owen', 'Owen', LAWN_QUOTE_SETTINGS.mowingSpeedSqFtPerHour.owen],
       ['gabriel', 'Gabriel', LAWN_QUOTE_SETTINGS.mowingSpeedSqFtPerHour.gabriel]
-    ];
+    ].filter(w => !workerOut(w[0]));
     return `<div class="max-w-3xl mx-auto px-4 sm:px-6 py-8 pb-40">
       <p class="text-sm uppercase tracking-[0.16em] text-teal font-semibold">Summer Lawn Plan · sign-up</p>
       <h1 class="font-display text-3xl sm:text-4xl mt-1">Build your Summer Lawn Plan</h1>
@@ -11015,7 +11061,9 @@ function renderPlansTeaser() {
 // ===== end Plans =====
 
 function renderWelcome() {
-  const people = CONFIG.workers.map(w => `
+  const teamCount = activeWorkers().length;
+  const teamCols = teamCount >= 3 ? 'md:grid-cols-3' : (teamCount === 2 ? 'md:grid-cols-2' : 'md:grid-cols-1');
+  const people = activeWorkers().map(w => `
     <article class="bg-paper rounded-3xl shadow-card p-5 flex gap-4">
       ${photoEl(w, 'h-16 w-16')}
       <div class="min-w-0">
@@ -11056,7 +11104,7 @@ function renderWelcome() {
     ${renderPlansTeaser()}
     <section class="max-w-6xl mx-auto px-4 sm:px-6 pb-16">
       <h2 class="font-display text-2xl mb-5">Who you can hire</h2>
-      <div class="grid md:grid-cols-3 gap-4">${people}</div>
+      <div class="grid ${teamCols} gap-4${availabilityKnown() ? '' : ' invisible'}" data-team-cards>${people}</div>
     </section>
     ${renderPublicReviews()}`;
 }
@@ -12111,7 +12159,60 @@ function renderMine() {
     ${wxPanelSlot('first')}
         ${rows.length ? `<div class="grid gap-3">${rows.map(r => requestCard(r, { admin: false })).join('')}</div>`
       : `<div class="bg-paper rounded-3xl shadow-card p-8 text-forest/70">You have not sent a request yet.</div>`}
+    ${rows.length ? renderShareCard() : ''}
   </div>`;
+}
+
+// ---- "Tell a neighbor": share the link to the site (phones open their share sheet; computers copy the link) ----
+const SHARE_TEXT = 'HireNearby: neighbors in Briarcliff who help with snow, leaves, mowing and yard cleanup. You book online and pay in cash or Venmo when the work is done.';
+function siteShareUrl() {
+  const c = document.querySelector('link[rel="canonical"]');
+  return (c && c.href) || (location.origin + '/');
+}
+function renderShareCard() {
+  return `<div class="mt-6 rounded-2xl bg-mist px-4 py-3" data-share-card>
+    <p class="text-sm font-semibold">Know a neighbor who could use a hand?</p>
+    <p class="text-sm text-forest/75 mt-0.5">Send them the link to HireNearby.</p>
+    <button type="button" class="mt-3 px-4 py-2 rounded-full border border-forest/15 bg-paper text-sm font-semibold" data-action="share-site">Share HireNearby</button>
+  </div>`;
+}
+async function shareSite() {
+  const url = siteShareUrl();
+  if (navigator.share) {
+    try { await navigator.share({ title: 'HireNearby', text: SHARE_TEXT, url }); return; }
+    catch (e) { if (e && e.name === 'AbortError') return; }   // they closed the share sheet; any other problem falls through to copying
+  }
+  let copied = false;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(SHARE_TEXT + ' ' + url); copied = true; }
+  } catch (e2) { copied = false; }
+  state.banner = copied ? 'Link copied. Paste it into a text or message.' : 'Could not copy it. The link is ' + url;
+  state.bannerTone = copied ? 'info' : 'warn';
+  render();
+}
+
+// ---- quick texts for the boss: opens the texting app with the words filled in. The site sends nothing. ----
+function quickTextBody(kind, req) {
+  const first = text(req.customerName).split(/\s+/)[0] || 'there';
+  const jobs = lower(listAnd(req.jobTypeLabels || [])) || 'job';
+  const hi = 'Hi ' + first + ', it\'s HireNearby. ';
+  if (kind === 'late') return hi + 'We\'re running a little late for your ' + jobs + ' today. We\'ll be there as soon as we can. Sorry about that!';
+  if (kind === 'done') {
+    const handle = text(req.venmoHandle).replace(/^@/, '');
+    const pay = req.payMethod === 'venmo' && handle ? 'You can pay on Venmo to @' + handle + '.' : 'You can pay in cash.';
+    return hi + 'We\'re all done with your ' + jobs + '. Thank you for choosing HireNearby! ' + pay;
+  }
+  return hi + 'We\'re on our way for your ' + jobs + '.';
+}
+function quickTextHref(kind, req) {
+  return 'sms:' + staffTel(req.customerPhone) + '?&body=' + encodeURIComponent(quickTextBody(kind, req));
+}
+function quickTextsHtml(req) {
+  if (!staffTel(req.customerPhone) || req.status === 'canceled' || req.status === 'paid') return '';
+  const chip = (kind, label) => `<a class="inline-flex items-center px-3 py-1.5 rounded-full border border-forest/15 bg-paper text-sm font-semibold" href="${esc(quickTextHref(kind, req))}" data-quick-text="${kind}">${label}</a>`;
+  return `<div data-quick-texts><dt class="text-forest/55">Quick texts</dt>
+    <dd class="mt-1.5 flex flex-wrap gap-2">${chip('omw', 'On my way')}${chip('late', 'Running late')}${chip('done', 'All done')}
+      <span class="basis-full text-xs text-forest/60">Opens your texting app with the words filled in. You press send.</span></dd></div>`;
 }
 
 function renderConfirmation() {
@@ -12147,6 +12248,7 @@ function renderConfirmation() {
         <button type="button" class="px-5 py-3 rounded-full bg-forest text-cream font-semibold" data-action="nav" data-view="mine">My requests</button>
         <button type="button" class="px-5 py-3 rounded-full border border-forest/15 font-semibold" data-action="nav" data-view="request">New request</button>
       </div>
+      ${renderShareCard()}
     </div>
   </div>`;
 }
@@ -12759,9 +12861,10 @@ function renderAdminDetail(req) {
           <div><dt class="text-forest/55">Customer</dt>
             <dd class="mt-0.5">${esc(req.customerName || '')}<br>
               ${req.customerEmail ? `<a class="underline" href="mailto:${esc(req.customerEmail)}">${esc(req.customerEmail)}</a><br>` : ''}
-              ${req.customerPhone ? `<a class="underline" href="tel:${esc(req.customerPhone)}">${esc(req.customerPhone)}</a>` : ''}
+              ${req.customerPhone ? `<a class="underline" href="tel:${esc(req.customerPhone)}">${esc(req.customerPhone)}</a>${staffTel(req.customerPhone) ? ` · <a class="underline" href="sms:${esc(staffTel(req.customerPhone))}">Text</a>` : ''}` : ''}
             </dd>
           </div>
+          ${quickTextsHtml(req)}
           <div><dt class="text-forest/55">Job</dt><dd class="mt-0.5">${esc((req.jobTypeLabels||[]).join(', ') || '—')}${req.jobNote ? '<br>' + esc(req.jobNote) : ''}</dd></div>
           <div><dt class="text-forest/55">Note for the helpers</dt><dd class="mt-0.5">${helperNoteText(req) ? esc(helperNoteText(req)) : '<span class="text-forest/55">No note left.</span>'}</dd></div>
           <div><dt class="text-forest/55">About this customer</dt><dd class="mt-1">${renderCustomerFacts(customerRecordForRequest(req), { compact: true })}</dd></div>
@@ -12851,13 +12954,18 @@ function staffViewPlan() {
   if (isBoss()) return (state.payPlans || {})[staffViewWorkerId()] || null;
   return (state.staff && state.staff.pay) || null;
 }
-function staffStats(rows, plan) {
+// Finished jobs in the last N days: how many, booked hours, and the pay estimate for the plan (no plan = hours only).
+function staffWindow(rows, plan, days) {
   const now = Date.now();
-  const weekAgo = now - 7 * 86400000;
+  const since = now - days * 86400000;
+  const inside = rows.filter(r => countsInCharts(r) && requestStartMs(r) >= since && requestStartMs(r) <= now + 12 * 3600000);
+  const est = typeof HNPay !== 'undefined' ? HNPay.estimate(plan, inside, ymdOfMs) : { hours: 0, pay: 0 };
+  return { count: inside.length, hours: est.hours, pay: est.pay };
+}
+function staffStats(rows, plan) {
   const up = staffUpcomingRows(rows);
-  const week = rows.filter(r => countsInCharts(r) && requestStartMs(r) >= weekAgo && requestStartMs(r) <= now + 12 * 3600000);
-  const est = typeof HNPay !== 'undefined' ? HNPay.estimate(plan, week, ymdOfMs) : { hours: 0, pay: 0 };
-  return { up, weekCount: week.length, weekHours: est.hours, weekPay: est.pay };
+  const w = staffWindow(rows, plan, 7);
+  return { up, weekCount: w.count, weekHours: w.hours, weekPay: w.pay };
 }
 function payCardHtml(plan, forBoss, first) {
   if (!plan || typeof HNPay === 'undefined') return '';
@@ -13048,6 +13156,69 @@ function listenStaffList() {
     });
 }
 
+// Jobs still ahead of a helper (not finished, not canceled, not a test), so the boss sees what is left when someone is out.
+function upcomingJobsFor(workerId) {
+  const now = Date.now();
+  return (state.allRequests || []).filter(r => requestHoldsSlots(r) && !isTestReq(r) && requestWorkerIds(r).indexOf(workerId) >= 0 && requestEndMs(r) >= now);
+}
+async function toggleTeamOut(id) {
+  if (!isBoss() || !workerById(id) || TEAM_ALWAYS_IN.indexOf(id) >= 0 || state.teamOutSaving) return;
+  const out = teamOutIds();
+  const goingOut = out.indexOf(id) < 0;
+  const next = goingOut ? out.concat([id]) : out.filter(x => x !== id);
+  const name = workerFirst(id);
+  state.teamOutSaving = id;
+  state.teamOutMsg = '';
+  state.teamOutTone = '';
+  render();
+  try {
+    if (!state.previewLock && db) {
+      await db.collection('hire_settings').doc('availability').set({
+        teamOut: next,
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+      }, { merge: true });
+    }
+    state.availability = Object.assign({}, state.availability || {}, { teamOut: next });
+    const left = goingOut ? upcomingJobsFor(id).length : 0;
+    state.teamOutTone = 'ok';
+    state.teamOutMsg = goingOut
+      ? name + ' is out of the business. Customers can’t see or book ' + name + ' now.' + (left ? ' ' + name + ' still has ' + left + ' upcoming job' + (left === 1 ? '' : 's') + ' on your list.' : '')
+      : name + ' is back in the business. Customers can see and book ' + name + ' again.';
+  } catch (err) {
+    state.teamOutTone = 'warn';
+    state.teamOutMsg = (err && err.code === 'permission-denied')
+      ? 'Could not save this. Work hours save to this same place in Firebase. If hours save for you, try again. If not, the live rules may be blocking the write.'
+      : ((err && err.message) || 'Could not save this.');
+  }
+  state.teamOutSaving = '';
+  render();
+}
+function renderTeamPresence() {
+  const rows = (CONFIG.workers || []).filter(w => TEAM_ALWAYS_IN.indexOf(w.id) < 0)
+    .sort((a, b) => workerSortIndex(a.id) - workerSortIndex(b.id));
+  if (!rows.length) return '';
+  const tone = state.teamOutTone === 'warn' ? 'text-amber-900' : 'text-teal';
+  return `<section class="bg-paper rounded-3xl shadow-card p-5 sm:p-6 mb-6" data-team-presence>
+    <h2 class="font-display text-xl">Who is in the business</h2>
+    <p class="text-sm text-forest/70 mt-1 max-w-2xl">Switch a helper out and customers stop seeing them and can’t book them. Jobs already booked stay on your list. Switch them back in any time.</p>
+    <ul class="divide-y divide-forest/10 mt-3">
+      ${rows.map(w => {
+        const out = workerOut(w.id);
+        const left = out ? upcomingJobsFor(w.id).length : 0;
+        return `<li class="py-3 flex items-center justify-between gap-3" data-team-in-out="${esc(w.id)}">
+          <span class="flex items-center gap-3 min-w-0">${photoEl(w, 'h-12 w-12')}
+            <span class="min-w-0"><span class="font-semibold">${esc(w.name)}</span>
+              <span class="block text-sm ${out ? 'text-amber-900' : 'text-teal'}" data-team-state>${out ? 'Out of the business' : 'In the business'}</span>
+              ${left ? `<span class="block text-xs text-forest/70" data-team-upcoming>${esc(w.name)} still has ${left} upcoming job${left === 1 ? '' : 's'}. They stay on your list.</span>` : ''}</span></span>
+          <button type="button" role="switch" aria-checked="${out ? 'false' : 'true'}" aria-label="${esc(w.name)}: ${out ? 'out of the business' : 'in the business'}" class="shrink-0 px-1 py-3 disabled:opacity-50" data-action="team-in-out" data-worker="${esc(w.id)}" ${state.teamOutSaving ? 'disabled' : ''}>
+            <span class="relative block h-6 w-11 rounded-full ${out ? 'bg-forest/25' : 'bg-teal'}"><span class="absolute top-0.5 ${out ? 'left-0.5' : 'left-[1.4rem]'} h-5 w-5 rounded-full bg-white shadow transition-all"></span></span>
+          </button>
+        </li>`;
+      }).join('')}
+    </ul>
+    ${state.teamOutMsg ? `<p class="mt-3 text-sm ${tone}" role="status" data-team-in-out-msg>${esc(state.teamOutMsg)}</p>` : ''}
+  </section>`;
+}
 // ---- the boss's Team tab ----
 function renderTeam() {
   const list = staffListRows().slice().sort((a, b) => lower(a.email).localeCompare(lower(b.email)));
@@ -13061,6 +13232,7 @@ function renderTeam() {
     <p class="text-sm text-forest/70 mt-2 max-w-2xl">Helpers you add here can sign in and see a “My jobs” page. They only see jobs where they are one of the helpers, and they can’t change anything. They can’t see other customers, your totals, or this dashboard. Use <strong>Employee view</strong> at the top to see exactly what they see.</p>
     <div class="mt-5">${adminTabs()}</div>
     ${rulesNote}
+    ${renderTeamPresence()}
     <section class="bg-paper rounded-3xl shadow-card p-5 sm:p-6 mb-6">
       <h2 class="font-display text-xl">Employees</h2>
       ${list.length ? `<ul class="divide-y divide-forest/10 mt-3">${list.map(s => `<li class="py-3 flex flex-wrap items-center justify-between gap-3" data-team-row="${esc(s.id)}">
@@ -13151,16 +13323,24 @@ function renderPayPlans() {
       ${workers.map(w => {
         const plan = (state.payPlans || {})[w.id];
         const editing = edit && edit.workerId === w.id;
+        const theirs = (state.allRequests || []).filter(r => requestWorkerIds(r).indexOf(w.id) >= 0);
+        const weekLine = (days) => {
+          const x = staffWindow(theirs, plan, days);
+          const body = x.count ? `${x.count} ${x.count === 1 ? 'job' : 'jobs'}${x.hours > 0 ? ', ' + esc(formatDuration(x.hours)) : ''}${plan && x.hours > 0 ? `, about ${esc(money(Math.round(x.pay * 100) / 100))}` : ''}` : 'no finished jobs';
+          return `<span class="block text-sm text-forest/80" data-pay-week="${days}">Last ${days} days: ${body}</span>`;
+        };
         return `<li class="py-3" data-pay-row="${esc(w.id)}">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <span class="min-w-0"><span class="font-semibold">${esc(w.name)}</span>
-              <span class="block text-sm text-forest/70" data-pay-summary>${plan ? esc(HNPay.summary(plan, today)) : 'No pay plan.'}</span></span>
+              <span class="block text-sm text-forest/70" data-pay-summary>${plan ? esc(HNPay.summary(plan, today)) : 'No pay plan.'}</span>
+              ${weekLine(7)}${weekLine(30)}</span>
             ${editing ? '' : `<button type="button" class="px-4 py-2 rounded-full border border-forest/15 bg-cream text-sm font-semibold" data-action="pay-edit" data-worker="${esc(w.id)}">${plan ? 'Change' : 'Set up'}</button>`}
           </div>
           ${editing ? payFormHtml(edit) : ''}
         </li>`;
       }).join('')}
     </ul>
+    <p class="mt-3 text-xs text-forest/60" data-pay-week-note>The “Last 7 days” and “Last 30 days” lines are estimates: the booked visit time times the hourly pay for that day, for finished jobs only. TEST and excluded jobs are left out.</p>
     ${state.payMsg ? `<p class="mt-3 text-sm ${state.payMsgTone === 'ok' ? 'text-teal' : 'text-amber-900'}" data-pay-note>${esc(state.payMsg)}</p>` : ''}
   </section>`;
 }
@@ -13601,6 +13781,7 @@ async function onClick(ev) {
   if (action === 'team-remove-ask') { if (isBoss()) { state.confirmStaffRemove = btn.getAttribute('data-id') || ''; state.staffMsg = ''; render(); } return; }
   if (action === 'team-remove-cancel') { state.confirmStaffRemove = ''; render(); return; }
   if (action === 'team-remove-yes') { if (isBoss()) await teamRemove(btn.getAttribute('data-id') || ''); return; }
+  if (action === 'team-in-out') { if (isBoss()) await toggleTeamOut(btn.getAttribute('data-worker') || ''); return; }
   if (action === 'pay-edit') { if (isBoss()) { startPayEdit(btn.getAttribute('data-worker') || ''); render(); } return; }
   if (action === 'pay-cancel') { state.payEdit = null; render(); return; }
   if (action === 'pay-remove-ask') { if (state.payEdit) { state.payEdit.confirmRemove = true; render(); } return; }
@@ -13914,6 +14095,7 @@ async function onClick(ev) {
     render();
     return;
   }
+  if (action === 'share-site') { shareSite(); return; }
   if (action === 'copy-venmo') {
     const handle = btn.getAttribute('data-handle') || '';
     const textToCopy = handle ? '@' + handle : '';
@@ -14449,6 +14631,7 @@ function boot() {
 }
 
 window.__HireNearbyTest = {
+  setAvailabilityForTest(a) { state.availability = a || null; state.availabilityReady = true; pruneOutHelpers(); render(); },
   showWelcome() {
     previewBoss = false;
     state.previewLock = true;
@@ -14744,7 +14927,16 @@ window.__HireNearbyTest = {
   formatClock,
   parseHour,
   customerHouses,
-  focusCustomerHouseOnMap
+  focusCustomerHouseOnMap,
+  teamOutIds,
+  workerOut,
+  activeWorkers,
+  availabilityKnown,
+  upcomingJobsFor,
+  toggleTeamOut,
+  coveringWorkers,
+  maxCrewSize,
+  jobUnavailabilityNote
 };
 
 /* ===== Pre-launch UI polish (Dec 21): Apple-style booking choices + entrance reveals ===== */
